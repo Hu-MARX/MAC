@@ -40,6 +40,8 @@ bin\macctl.bat verify <goal_id>
 bin\macctl.bat accept <goal_id>
 bin\macctl.bat agents
 bin\macctl.bat models
+bin\macctl.bat test-model hermes-ark-glm52
+bin\macctl.bat test-model hermes-ark-minimax-m3
 ```
 
 `plan.json` 格式为 `{"summary":"...","steps":[{"title":"..."}]}`。
@@ -54,6 +56,8 @@ MAC 将 Agent Runtime 与供应商/模型部署分开。内置 Hermes 模型配�
 Master 只能从已登记且已授权的 `model_profile_id` 中选择，不能临时注入
 Endpoint 或凭证。Run 会冻结实际 provider、model、选型理由与失败分类；模型不可用
 或额度不足时按回退链切换，认证失败会停止并要求修复配置。
+`test-model` 使用与正式 Run 相同的短生命周期隔离环境执行最小推理探针，不授予
+写权限，也不会修改 Agent 的个人 MCP 配置。
 
 ## Agent 协议与 MCP
 
