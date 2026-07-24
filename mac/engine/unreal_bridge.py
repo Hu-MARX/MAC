@@ -26,7 +26,10 @@ def server_parameters() -> StdioServerParameters:
         raise RuntimeError(f"Unreal MCP 入口不存在：{entry}")
     return StdioServerParameters(
         command=os.environ.get("MAC_UV_COMMAND", "uv"),
-        args=["--directory", str(path), "run", "unreal_mcp_server.py"],
+        args=[
+            "--directory", str(path), "run", "python",
+            str(Path(__file__).resolve().parent.parent / "unreal_server_shim.py"),
+        ],
         cwd=str(path),
     )
 
