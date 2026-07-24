@@ -19,6 +19,7 @@ class Dispatcher:
         self.procs: dict[str, asyncio.subprocess.Process] = {}
         self.pump_tasks: dict[str, asyncio.Task] = {}
         self.completions: dict[str, asyncio.Event] = {}
+        self.runtime_profiles: dict[str, object] = {}
         self.last_output: dict[str, float] = {}
         self.watchdog_interval = watchdog_interval
         self._watchdog: asyncio.Task | None = None
@@ -82,15 +83,21 @@ class Dispatcher:
                 mac_root + (os.pathsep + current_pythonpath
                             if current_pythonpath else ""))
         agent_adapter = adapter.get_adapter(agent)
-        argv = agent_adapter.build_command(
-            agent, run["prompt"], str(workspace), usage_path, env)
-
+        from ..agents import runtime_profile
+        profile = None
         try:
+            profile = runtime_profile.prepare(
+                agent, run["id"], workspace, env) if mcp_token else None
+            if profile:
+                self.runtime_profiles[run["id"]] = profile
+            argv = agent_adapter.build_command(
+                agent, run["prompt"], str(workspace), usage_path, env)
+            argv = runtime_profile.augment_argv(profile, argv, workspace)
             # 模板里没有 {prompt} 时，prompt 走 stdin（避免 cmd /c 转义破坏长文本）
             via_stdin = "{prompt}" not in " ".join(agent["args"])
             proc = await asyncio.create_subprocess_exec(
                 *argv,
-                cwd=str(workspace),
+                cwd=str(profile.cwd if profile else workspace),
                 stdin=asyncio.subprocess.PIPE if via_stdin else None,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.STDOUT,
@@ -102,6 +109,8 @@ class Dispatcher:
                 await proc.stdin.drain()
                 proc.stdin.close()
         except Exception as e:
+            runtime_profile.cleanup(
+                self.runtime_profiles.pop(run["id"], profile))
             store.update("runs", "id", run["id"], {
                 "status": "failed", "ended_at": time.time(),
                 "log_path": str(log_path),
@@ -211,6 +220,14 @@ class Dispatcher:
         result, usage = adapter.get_adapter(agent).parse_output(
             agent, log_text, usage_path)
         status = "done" if rc == 0 else "failed"
+        error_type = ""
+        if status == "failed":
+            error_type = adapter.get_adapter(agent).classify_error(
+                rc, log_text)
+            store.add_decision(
+                row["goal_id"], 0, "note",
+                f"Run {run_id} 失败分类：{error_type}。"
+                "Master 应判断换 Agent/供应商、缩小任务或停止重试。")
         store.update("runs", "id", run_id, {
             "status": status, "exit_code": rc, "ended_at": time.time(),
             "result": result,
@@ -223,7 +240,7 @@ class Dispatcher:
         enforce_after_run(row["goal_id"])
         await self.on_event("run_finished", {
             "run_id": run_id, "goal_id": row["goal_id"], "role": row["role"],
-            "status": status, "exit_code": rc,
+            "status": status, "exit_code": rc, "error_type": error_type,
         })
         self._cleanup_run(run_id)
 
@@ -232,6 +249,16 @@ class Dispatcher:
         self.procs.pop(run_id, None)
         self.last_output.pop(run_id, None)
         self.pump_tasks.pop(run_id, None)
+        from ..agents.runtime_profile import cleanup
+        profile = self.runtime_profiles.pop(run_id, None)
+        if not cleanup(profile):
+            row = store.get("runs", "id", run_id)
+            if row:
+                store.add_decision(
+                    row["goal_id"], 0, "note",
+                    f"Run {run_id} 的隔离目录仍被子进程占用，"
+                    "已保留待下次安全清理，不影响个人配置。")
+        store.revoke_run_mcp_grants(run_id)
         self.completions.setdefault(run_id, asyncio.Event()).set()
 
     async def _watchdog_loop(self) -> None:

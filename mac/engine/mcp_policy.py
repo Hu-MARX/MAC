@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 import hashlib
 import hmac
+import json
 import secrets
 
 from . import store
@@ -36,7 +37,8 @@ class McpPolicy:
         store.revoke_mcp_grant(grant_id)
 
     def authorize(self, token: str, server_name: str, tool_name: str,
-                  access: str, arguments: dict) -> Authorization:
+                  access: str, arguments: dict,
+                  write_approved: bool = False) -> Authorization:
         if not token:
             raise PermissionError("缺少任务级 MCP 令牌")
         grant = store.active_mcp_grant(_token_hash(token), server_name)
@@ -44,7 +46,8 @@ class McpPolicy:
             raise PermissionError("MCP 授权不存在或已撤销")
         if not hmac.compare_digest(grant["token_hash"], _token_hash(token)):
             raise PermissionError("MCP 令牌无效")
-        if access == "write" and grant["access"] != "write":
+        if (access == "write" and grant["access"] != "write"
+                and not write_approved):
             self._audit(grant, tool_name, access, arguments, "denied", "只读授权")
             raise PermissionError("当前 Run 只有只读 MCP 权限")
 
@@ -74,6 +77,65 @@ class McpPolicy:
 
         self._audit(grant, tool_name, access, arguments, "allowed")
         return Authorization(grant, tool_name, access, locked)
+
+    def ensure_write_approval(self, token: str, server_name: str,
+                              tool_name: str, arguments: dict) -> bool:
+        """Apply task mode policy before an Unreal write reaches the bridge."""
+        grant = store.active_mcp_grant(_token_hash(token), server_name)
+        if grant is None:
+            raise PermissionError("MCP 授权不存在或已撤销")
+        goal = store.get("goals", "id", grant["goal_id"]) or {}
+        mode = goal.get("mode") or "cautious"
+        risk = self._write_risk(tool_name)
+        from .mode_policy import evaluate
+        decision = evaluate(mode, "mcp_write", risk=risk, planned=True)
+        if not decision.required:
+            return True
+
+        signature = hashlib.sha256(json.dumps(
+            arguments, ensure_ascii=False, sort_keys=True,
+            separators=(",", ":")).encode("utf-8")).hexdigest()
+        approvals = store.approvals_of_goal(grant["goal_id"])
+        matching = [
+            item for item in approvals
+            if item["kind"] == "mcp_write"
+            and item["request"].get("run_id") == grant["run_id"]
+            and item["request"].get("tool_name") == tool_name
+            and (item["scope"] != "once"
+                 or item["request"].get("signature") == signature)
+        ]
+        approved = next(
+            (item for item in reversed(matching)
+             if item["status"] == "approved"), None)
+        if approved:
+            if approved["scope"] == "once":
+                store.update("approvals", "id", approved["id"], {
+                    "status": "consumed",
+                })
+            return True
+        pending = next(
+            (item for item in reversed(matching)
+             if item["status"] == "pending"), None)
+        if pending is None:
+            pending = store.request_approval(
+                grant["goal_id"], "mcp_write", {
+                    "run_id": grant["run_id"], "server_name": server_name,
+                    "tool_name": tool_name, "arguments": arguments,
+                    "signature": signature, "risk": risk,
+                    "reason": decision.reason,
+                }, scope=decision.suggested_scope)
+        raise PermissionError(
+            f"Unreal 写操作等待审批：{pending['id']}（{decision.reason}）")
+
+    @staticmethod
+    def _write_risk(tool_name: str) -> str:
+        lowered = tool_name.lower()
+        if any(word in lowered for word in (
+                "delete", "remove", "destroy", "rename", "overwrite")):
+            return "destructive"
+        if any(word in lowered for word in ("import", "download", "upload")):
+            return "external"
+        return "important"
 
     def complete(self, auth: Authorization, outcome: str,
                  detail: str = "") -> None:

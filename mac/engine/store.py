@@ -444,6 +444,14 @@ def revoke_mcp_grant(grant_id: str) -> None:
     })
 
 
+def revoke_run_mcp_grants(run_id: str) -> None:
+    with _conn() as conn:
+        conn.execute(
+            "UPDATE mcp_grants SET status = 'revoked', revoked_at = ? "
+            "WHERE run_id = ? AND status = 'active'",
+            (time.time(), run_id))
+
+
 def add_mcp_audit(grant: dict, tool_name: str, access: str,
                   arguments: dict, outcome: str, detail: str = "") -> None:
     insert("mcp_audit", {

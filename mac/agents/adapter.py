@@ -345,6 +345,10 @@ class AgentAdapter:
             return "authentication"
         if any(x in text for x in ("model not found", "model unavailable")):
             return "model_unavailable"
+        if any(x in text for x in (
+                "connection error", "connection_error", "connect eacces",
+                "network is unreachable", "failed to fetch")):
+            return "connection_failed"
         if exit_code is None:
             return "launch_failed"
         return "agent_failed"
@@ -357,17 +361,17 @@ class CodexAdapter(AgentAdapter):
 
 class KimiAdapter(AgentAdapter):
     kind = "kimi"
-    controlled_mcp = False
+    controlled_mcp = True
 
 
 class HermesAdapter(AgentAdapter):
     kind = "hermes"
-    controlled_mcp = False
+    controlled_mcp = True
 
 
 class OpenCodeAdapter(AgentAdapter):
     kind = "opencode"
-    controlled_mcp = False
+    controlled_mcp = True
 
 
 class GenericAdapter(AgentAdapter):

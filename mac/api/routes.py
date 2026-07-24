@@ -380,9 +380,14 @@ def build_router(orch: Orchestrator) -> APIRouter:
         access = "read" if body.tool_name in read_tools else "write"
         policy = McpPolicy()
         try:
+            write_approved = (
+                policy.ensure_write_approval(
+                    body.token, body.server_name, body.tool_name,
+                    body.arguments)
+                if access == "write" else False)
             auth = policy.authorize(
                 body.token, body.server_name, body.tool_name,
-                access, body.arguments)
+                access, body.arguments, write_approved=write_approved)
         except PermissionError as exc:
             raise HTTPException(403, str(exc)) from exc
         try:
@@ -527,6 +532,15 @@ def build_router(orch: Orchestrator) -> APIRouter:
     async def resolve_structured_approval(
             goal_id: str, approval_id: str, body: ApprovalResolveIn):
         from ..engine import lifecycle
+        approval = store.get("approvals", "id", approval_id)
+        if not approval or approval["goal_id"] != goal_id:
+            raise HTTPException(404, "approval not found")
+        if approval["kind"] != "plan":
+            resolved = store.resolve_approval(
+                approval_id, body.approved, body.response)
+            if resolved is None:
+                raise HTTPException(404, "approval not found")
+            return _structured_goal_detail(goal_id)
         try:
             if body.approved:
                 lifecycle.approve_plan(goal_id, approval_id, body.response)

@@ -126,3 +126,32 @@ def test_unreal_resource_scope_is_enforced():
         assert "路径" in str(exc)
     else:
         raise AssertionError("out-of-scope Unreal resource must be rejected")
+
+
+def test_mcp_write_requires_mode_approval():
+    store.insert("goals", {
+        "id": "g_write", "title": "write", "brief": "",
+        "status": "executing", "workspace": "x", "tick_count": 0,
+        "summary": "", "created_at": time.time(), "mode": "cautious",
+    })
+    policy = McpPolicy()
+    _, token = policy.issue_grant(
+        "g_write", "r_write", UNREAL_SERVER, "read")
+
+    try:
+        policy.ensure_write_approval(
+            token, UNREAL_SERVER, "spawn_actor", {"name": "ApprovedActor"})
+    except PermissionError as exc:
+        assert "等待审批" in str(exc)
+    else:
+        raise AssertionError("write should require approval")
+    approval = store.approvals_of_goal("g_write")[0]
+    assert approval["kind"] == "mcp_write"
+    store.resolve_approval(approval["id"], True, "approved")
+
+    assert policy.ensure_write_approval(
+        token, UNREAL_SERVER, "spawn_actor", {"name": "ApprovedActor"})
+    auth = policy.authorize(
+        token, UNREAL_SERVER, "spawn_actor", "write",
+        {"name": "ApprovedActor"}, write_approved=True)
+    policy.complete(auth, "succeeded")

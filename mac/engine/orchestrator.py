@@ -89,7 +89,11 @@ class Orchestrator:
             "parent_run_id": None,
         }
         store.insert("runs", run)
-        await self.disp.start(run, agent, Path(goal["workspace"]))
+        from .mcp_policy import McpPolicy, UNREAL_SERVER
+        _, token = McpPolicy().issue_grant(
+            goal["id"], run["id"], UNREAL_SERVER, "read")
+        await self.disp.start(
+            run, agent, Path(goal["workspace"]), mcp_token=token)
         try:
             row = await asyncio.wait_for(self.disp.wait(run["id"]), timeout=180)
         except asyncio.TimeoutError:
@@ -395,7 +399,11 @@ class Orchestrator:
             "parent_run_id": None,
         }
         store.insert("runs", run)
-        await self.disp.start(run, agent, Path(goal["workspace"]))
+        from .mcp_policy import McpPolicy, UNREAL_SERVER
+        _, token = McpPolicy().issue_grant(
+            goal["id"], run["id"], UNREAL_SERVER, "read")
+        await self.disp.start(
+            run, agent, Path(goal["workspace"]), mcp_token=token)
         try:
             row = await asyncio.wait_for(self.disp.wait(run["id"]),
                                          timeout=config.MASTER_TIMEOUT)
@@ -537,7 +545,11 @@ class Orchestrator:
             "parent_run_id": parent_run_id,
         }
         store.insert("runs", run)
-        await self.disp.start(run, agent, Path(goal["workspace"]))
+        from .mcp_policy import McpPolicy, UNREAL_SERVER
+        _, token = McpPolicy().issue_grant(
+            goal["id"], run["id"], UNREAL_SERVER, "read")
+        await self.disp.start(
+            run, agent, Path(goal["workspace"]), mcp_token=token)
         return run
 
     async def _followup(self, goal: dict, run_id: str, message: str) -> None:

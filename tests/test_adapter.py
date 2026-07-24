@@ -143,7 +143,16 @@ def test_unified_adapter_detection_and_probe(monkeypatch):
         assert result.kind == kind
         assert result.available is True
     assert adapter.get_adapter("codex").controlled_mcp is True
-    assert adapter.get_adapter("hermes").controlled_mcp is False
+    assert adapter.get_adapter("kimi").controlled_mcp is True
+    assert adapter.get_adapter("hermes").controlled_mcp is True
+    assert adapter.get_adapter("opencode").controlled_mcp is True
+    assert adapter.get_adapter("other-agent").controlled_mcp is False
+
+
+def test_adapter_classifies_provider_connection_failure():
+    impl = adapter.get_adapter("kimi")
+    assert impl.classify_error(
+        1, "provider.connection_error: failed to fetch") == "connection_failed"
     assert adapter.get_adapter("other-agent").controlled_mcp is False
 
 
