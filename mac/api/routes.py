@@ -1,4 +1,6 @@
 """REST API for MAC."""
+import json
+from pathlib import Path
 import shutil
 
 from fastapi import APIRouter, HTTPException
@@ -58,6 +60,25 @@ class McpGatewayCallIn(BaseModel):
     server_name: str
     tool_name: str
     arguments: dict = {}
+
+
+class StructuredGoalIn(BaseModel):
+    title: str
+    brief: str = ""
+    project_path: str = ""
+    mode: str = "cautious"
+    cost_profile: str = "balanced"
+    workspace_mode: str = "auto"
+
+
+class StructuredPlanIn(BaseModel):
+    summary: str
+    steps: list[dict]
+
+
+class ApprovalResolveIn(BaseModel):
+    approved: bool
+    response: str = ""
 
 
 def build_router(orch: Orchestrator) -> APIRouter:
@@ -389,6 +410,140 @@ def build_router(orch: Orchestrator) -> APIRouter:
         return {"run_id": run_id, "status": run["status"],
                 "log": adapter.tail_lines(text, tail)}
 
+    # ---------- v2 structured lifecycle ----------
+
+    @router.post("/v2/goals")
+    async def create_structured_goal(body: StructuredGoalIn):
+        from ..engine import lifecycle
+        from ..engine.workspace import (
+            capture_git_baseline, create_task_worktree)
+        import time
+
+        if body.mode not in ("automatic", "cautious", "manual"):
+            raise HTTPException(400, "mode must be automatic/cautious/manual")
+        if body.cost_profile not in ("quality", "balanced", "cost"):
+            raise HTTPException(400, "invalid cost_profile")
+
+        goal_id = store.new_id("goal")
+        project_id = ""
+        source_workspace = ""
+        workspace_mode = "isolated"
+        baseline_data = {}
+        if body.project_path:
+            source = Path(body.project_path).resolve()
+            if not source.is_dir():
+                raise HTTPException(400, f"project path not found: {source}")
+            source_workspace = str(source)
+            is_git = (source / ".git").exists()
+            is_unreal = any(source.glob("*.uproject"))
+            kind = "unreal" if is_unreal else "generic"
+            requested_mode = body.workspace_mode
+            if requested_mode == "auto":
+                requested_mode = "direct" if is_unreal else "worktree"
+            if requested_mode == "worktree" and not is_git:
+                raise HTTPException(400, "worktree mode requires a Git project")
+            project = store.create_project(
+                source.name, str(source), kind, requested_mode)
+            project_id = project["id"]
+            try:
+                if requested_mode == "worktree":
+                    workspace, branch, baseline = create_task_worktree(
+                        source, goal_id, body.title)
+                    workspace_mode = "worktree"
+                    baseline_data = _baseline_dict(baseline)
+                    baseline_data["task_branch"] = branch
+                else:
+                    workspace = source
+                    workspace_mode = "direct"
+                    if is_git:
+                        baseline_data = _baseline_dict(
+                            capture_git_baseline(source))
+            except (RuntimeError, FileExistsError) as exc:
+                raise HTTPException(409, str(exc)) from exc
+        else:
+            workspace = store.goal_workspace(goal_id)
+
+        row = {
+            "id": goal_id, "title": body.title, "brief": body.brief,
+            "status": "draft", "workspace": str(workspace),
+            "tick_count": 0, "summary": "", "created_at": time.time(),
+            "project_id": project_id, "mode": body.mode,
+            "cost_profile": body.cost_profile,
+            "workspace_mode": workspace_mode,
+            "source_workspace": source_workspace,
+            "baseline": json.dumps(baseline_data, ensure_ascii=False),
+        }
+        store.insert("goals", row)
+        lifecycle.transition(goal_id, "planning")
+        return _structured_goal_detail(goal_id)
+
+    @router.post("/v2/goals/{goal_id}/plan")
+    async def submit_structured_plan(goal_id: str, body: StructuredPlanIn):
+        from ..engine import lifecycle
+        goal = store.get("goals", "id", goal_id)
+        if not goal:
+            raise HTTPException(404, "goal not found")
+        if goal["status"] != "planning":
+            raise HTTPException(409, "goal is not planning")
+        if not body.steps or any(not step.get("title") for step in body.steps):
+            raise HTTPException(400, "plan requires titled steps")
+        plan = store.create_plan(goal_id, body.summary, body.steps)
+        lifecycle.transition(goal_id, "awaiting_plan_approval")
+        approval = store.request_approval(
+            goal_id, "plan",
+            {"plan_id": plan["id"], "version": plan["version"]},
+            scope="task")
+        return {"plan": plan, "approval": approval}
+
+    @router.post("/v2/goals/{goal_id}/approvals/{approval_id}")
+    async def resolve_structured_approval(
+            goal_id: str, approval_id: str, body: ApprovalResolveIn):
+        from ..engine import lifecycle
+        try:
+            if body.approved:
+                lifecycle.approve_plan(goal_id, approval_id, body.response)
+            else:
+                lifecycle.reject_plan(goal_id, approval_id, body.response)
+        except KeyError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return _structured_goal_detail(goal_id)
+
+    @router.post("/v2/goals/{goal_id}/implemented")
+    async def mark_structured_goal_implemented(goal_id: str):
+        from ..engine import lifecycle
+        try:
+            lifecycle.transition(goal_id, "implemented")
+        except (KeyError, ValueError) as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return _structured_goal_detail(goal_id)
+
+    @router.post("/v2/goals/{goal_id}/verify")
+    async def verify_structured_goal(goal_id: str):
+        from ..engine.lifecycle import VerificationEngine
+        try:
+            return await VerificationEngine().verify_goal(goal_id)
+        except KeyError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+    @router.post("/v2/goals/{goal_id}/accept")
+    async def accept_structured_goal(goal_id: str):
+        from ..engine import lifecycle
+        try:
+            lifecycle.transition(goal_id, "accepted")
+        except (KeyError, ValueError) as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return _structured_goal_detail(goal_id)
+
+    @router.get("/v2/goals/{goal_id}")
+    async def structured_goal_detail(goal_id: str):
+        if not store.get("goals", "id", goal_id):
+            raise HTTPException(404, "goal not found")
+        return _structured_goal_detail(goal_id)
+
     return router
 
 
@@ -396,3 +551,23 @@ def _read_plan(goal: dict) -> str:
     from pathlib import Path
     p = Path(goal["workspace"]) / "plan.md"
     return p.read_text(encoding="utf-8", errors="replace") if p.exists() else ""
+
+
+def _baseline_dict(baseline) -> dict:
+    return {
+        "repository": str(baseline.repository), "head": baseline.head,
+        "branch": baseline.branch,
+        "changed_files": list(baseline.changed_files),
+        "hashes": baseline.hashes,
+    }
+
+
+def _structured_goal_detail(goal_id: str) -> dict:
+    goal = store.get("goals", "id", goal_id)
+    goal["baseline"] = json.loads(goal.get("baseline") or "{}")
+    return {
+        "goal": goal,
+        "plan": store.plan_detail(goal_id),
+        "approvals": store.approvals_of_goal(goal_id),
+        "verifications": store.verifications_of_goal(goal_id),
+    }

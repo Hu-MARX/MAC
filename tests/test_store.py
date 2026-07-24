@@ -68,6 +68,10 @@ def test_schema_version_and_task_scoped_mcp_grants():
     assert not store.query(
         "SELECT * FROM resource_locks WHERE name = ?", (UNREAL_WRITE_LOCK,))
     assert len(store.query("SELECT * FROM mcp_audit")) == 2
+    tables = {
+        row["name"] for row in store.query(
+            "SELECT name FROM sqlite_master WHERE type = 'table'")}
+    assert {"projects", "plans", "steps", "approvals", "verifications"} <= tables
 
     policy.revoke(grant["id"])
     try:

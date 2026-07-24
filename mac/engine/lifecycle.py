@@ -1,0 +1,224 @@
+"""Structured goal lifecycle and evidence-based acceptance."""
+import asyncio
+import hashlib
+import json
+from pathlib import Path
+
+from . import store
+
+TERMINAL = {"accepted", "failed", "cancelled"}
+TRANSITIONS = {
+    "draft": {"planning", "cancelled"},
+    "planning": {"awaiting_plan_approval", "blocked", "failed", "cancelled"},
+    "awaiting_plan_approval": {"executing", "cancelled"},
+    "executing": {"implemented", "waiting_user", "paused", "blocked", "failed", "cancelled"},
+    "implemented": {"verifying", "waiting_user", "failed", "cancelled"},
+    "verifying": {"verified", "implemented", "waiting_user", "failed", "cancelled"},
+    "verified": {"awaiting_acceptance", "implemented", "cancelled"},
+    "awaiting_acceptance": {"accepted", "implemented", "cancelled"},
+    "waiting_user": {"executing", "verifying", "cancelled"},
+    "paused": {"executing", "cancelled"},
+    "blocked": {"executing", "cancelled"},
+}
+
+
+def transition(goal_id: str, target: str) -> dict:
+    goal = store.get("goals", "id", goal_id)
+    if not goal:
+        raise KeyError(f"goal not found: {goal_id}")
+    current = goal["status"]
+    if current == target:
+        return goal
+    if target not in TRANSITIONS.get(current, set()):
+        raise ValueError(f"invalid goal transition: {current} -> {target}")
+    values = {"status": target}
+    if target in TERMINAL:
+        import time
+        values["ended_at"] = time.time()
+    store.update("goals", "id", goal_id, values)
+    store.add_decision(
+        goal_id, goal.get("tick_count", 0), "state",
+        {"from": current, "to": target})
+    return store.get("goals", "id", goal_id)
+
+
+def approve_plan(goal_id: str, approval_id: str,
+                 response: str = "") -> dict:
+    approval = store.get("approvals", "id", approval_id)
+    if not approval or approval["goal_id"] != goal_id:
+        raise KeyError("approval not found")
+    if approval["kind"] != "plan":
+        raise ValueError("approval is not a plan approval")
+    store.resolve_approval(approval_id, True, response)
+    plan = store.plan_detail(goal_id)
+    if not plan:
+        raise ValueError("goal has no plan")
+    store.update("plans", "id", plan["id"], {
+        "status": "approved", "approved_at": __import__("time").time(),
+    })
+    return transition(goal_id, "executing")
+
+
+def reject_plan(goal_id: str, approval_id: str,
+                response: str = "") -> dict:
+    approval = store.get("approvals", "id", approval_id)
+    if not approval or approval["goal_id"] != goal_id:
+        raise KeyError("approval not found")
+    store.resolve_approval(approval_id, False, response)
+    return transition(goal_id, "cancelled")
+
+
+class VerificationEngine:
+    def __init__(self, command_timeout: float = 300):
+        self.command_timeout = command_timeout
+
+    async def verify_goal(self, goal_id: str) -> dict:
+        goal = store.get("goals", "id", goal_id)
+        if not goal:
+            raise KeyError("goal not found")
+        if goal["status"] == "implemented":
+            transition(goal_id, "verifying")
+        elif goal["status"] != "verifying":
+            raise ValueError("goal must be implemented before verification")
+        plan = store.plan_detail(goal_id)
+        if not plan or plan["status"] != "approved":
+            raise ValueError("approved plan required")
+
+        passed = True
+        waiting_user = False
+        for step in plan["steps"]:
+            step_passed = True
+            criteria = list(step["acceptance_criteria"])
+            criteria.extend({
+                "type": "command", "argv": argv,
+            } for argv in step["verification_commands"])
+            for criterion in criteria:
+                status = await self._verify_criterion(goal, step, criterion)
+                if status == "pending":
+                    waiting_user = True
+                    step_passed = False
+                elif status != "passed":
+                    passed = False
+                    step_passed = False
+            store.update("steps", "id", step["id"], {
+                "status": "verified" if step_passed else "implemented",
+            })
+
+        if waiting_user:
+            transition(goal_id, "waiting_user")
+        elif passed:
+            transition(goal_id, "verified")
+            transition(goal_id, "awaiting_acceptance")
+        else:
+            transition(goal_id, "implemented")
+        return {
+            "goal": store.get("goals", "id", goal_id),
+            "passed": passed and not waiting_user,
+            "waiting_user": waiting_user,
+            "verifications": store.verifications_of_goal(goal_id),
+        }
+
+    async def _verify_criterion(self, goal: dict, step: dict,
+                                criterion: dict) -> str:
+        kind = criterion.get("type", "")
+        if kind == "file_exists":
+            return self._file_exists(goal, step, criterion)
+        if kind == "command":
+            return await self._command(goal, step, criterion)
+        if kind == "git_diff_scope":
+            return await self._git_diff_scope(goal, step, criterion)
+        if kind in ("manual", "pie", "visual"):
+            store.add_verification(
+                goal["id"], step["id"], kind, "pending",
+                evidence={"instructions": criterion.get("instructions", "")})
+            return "pending"
+        store.add_verification(
+            goal["id"], step["id"], kind or "unknown", "failed",
+            output="不支持的验收条件")
+        return "failed"
+
+    @staticmethod
+    def _safe_path(workspace: Path, relative: str) -> Path:
+        target = (workspace / relative).resolve()
+        if target != workspace and workspace not in target.parents:
+            raise PermissionError(f"验收路径越界：{relative}")
+        return target
+
+    def _file_exists(self, goal: dict, step: dict, criterion: dict) -> str:
+        workspace = Path(goal["workspace"]).resolve()
+        relative = criterion.get("path", "")
+        try:
+            target = self._safe_path(workspace, relative)
+            exists = target.is_file()
+        except PermissionError as exc:
+            exists = False
+            target = workspace
+            detail = str(exc)
+        else:
+            detail = ""
+        evidence = {}
+        if exists:
+            evidence["sha256"] = hashlib.sha256(target.read_bytes()).hexdigest()
+            evidence["path"] = relative
+        store.add_verification(
+            goal["id"], step["id"], "file_exists",
+            "passed" if exists else "failed", output=detail,
+            evidence=evidence)
+        return "passed" if exists else "failed"
+
+    async def _command(self, goal: dict, step: dict, criterion: dict) -> str:
+        argv = criterion.get("argv")
+        if not isinstance(argv, list) or not argv or not all(
+                isinstance(part, str) for part in argv):
+            store.add_verification(
+                goal["id"], step["id"], "command", "failed",
+                output="验证命令必须是非空字符串数组")
+            return "failed"
+        workspace = Path(goal["workspace"]).resolve()
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *argv, cwd=str(workspace),
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.STDOUT)
+            output, _ = await asyncio.wait_for(
+                proc.communicate(), timeout=self.command_timeout)
+            text = output.decode("utf-8", errors="replace")
+            passed = proc.returncode == 0
+            exit_code = proc.returncode
+        except asyncio.TimeoutError:
+            proc.kill()
+            await proc.wait()
+            text, passed, exit_code = "验证命令超时", False, None
+        except Exception as exc:
+            text, passed, exit_code = str(exc), False, None
+        store.add_verification(
+            goal["id"], step["id"], "command",
+            "passed" if passed else "failed",
+            command=json.dumps(argv, ensure_ascii=False),
+            cwd=str(workspace), exit_code=exit_code, output=text)
+        return "passed" if passed else "failed"
+
+    async def _git_diff_scope(self, goal: dict, step: dict,
+                              criterion: dict) -> str:
+        allowed = tuple(
+            criterion.get("allowed_paths") or step["allowed_paths"])
+        workspace = Path(goal["workspace"]).resolve()
+        proc = await asyncio.create_subprocess_exec(
+            "git", "diff", "--name-only", "HEAD",
+            cwd=str(workspace), stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT)
+        output, _ = await proc.communicate()
+        text = output.decode("utf-8", errors="replace")
+        files = [line.strip().replace("\\", "/")
+                 for line in text.splitlines() if line.strip()]
+        outside = [
+            path for path in files
+            if allowed and not any(path.startswith(prefix) for prefix in allowed)]
+        passed = proc.returncode == 0 and not outside
+        store.add_verification(
+            goal["id"], step["id"], "git_diff_scope",
+            "passed" if passed else "failed",
+            command='["git","diff","--name-only","HEAD"]',
+            cwd=str(workspace), exit_code=proc.returncode, output=text,
+            evidence={"files": files, "outside_scope": outside})
+        return "passed" if passed else "failed"

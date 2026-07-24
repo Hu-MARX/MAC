@@ -137,3 +137,64 @@ def test_restart_marks_interrupted_runs_and_releases_locks():
     assert not store.query(
         "SELECT * FROM resource_locks WHERE holder_run_id = ?",
         ("run_restart",))
+
+
+def test_v2_goal_plan_approval_and_verification(app, tmp_path):
+    repo = tmp_path / "project"
+    repo.mkdir()
+    import subprocess
+    for args in (
+        ("init",),
+        ("config", "user.name", "Test"),
+        ("config", "user.email", "test@example.invalid"),
+    ):
+        subprocess.run(["git", *args], cwd=repo, check=True,
+                       capture_output=True)
+    (repo / "base.txt").write_text("base\n", encoding="utf-8")
+    subprocess.run(["git", "add", "base.txt"], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-m", "base"], cwd=repo, check=True,
+                   capture_output=True)
+
+    async def main():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+                transport=transport, base_url="http://test") as client:
+            created = await client.post("/api/v2/goals", json={
+                "title": "structured task", "project_path": str(repo),
+                "mode": "cautious", "workspace_mode": "worktree",
+            })
+            assert created.status_code == 200, created.text
+            detail = created.json()
+            goal_id = detail["goal"]["id"]
+            workspace = Path(detail["goal"]["workspace"])
+            assert detail["goal"]["status"] == "planning"
+            assert workspace != repo
+
+            planned = await client.post(f"/api/v2/goals/{goal_id}/plan", json={
+                "summary": "create output",
+                "steps": [{
+                    "title": "create",
+                    "allowed_paths": ["result.txt"],
+                    "acceptance_criteria": [
+                        {"type": "file_exists", "path": "result.txt"},
+                    ],
+                }],
+            })
+            assert planned.status_code == 200, planned.text
+            approval_id = planned.json()["approval"]["id"]
+
+            approved = await client.post(
+                f"/api/v2/goals/{goal_id}/approvals/{approval_id}",
+                json={"approved": True})
+            assert approved.json()["goal"]["status"] == "executing"
+
+            (workspace / "result.txt").write_text("done", encoding="utf-8")
+            implemented = await client.post(
+                f"/api/v2/goals/{goal_id}/implemented")
+            assert implemented.json()["goal"]["status"] == "implemented"
+            verified = await client.post(f"/api/v2/goals/{goal_id}/verify")
+            assert verified.status_code == 200, verified.text
+            assert verified.json()["goal"]["status"] == "awaiting_acceptance"
+            accepted = await client.post(f"/api/v2/goals/{goal_id}/accept")
+            assert accepted.json()["goal"]["status"] == "accepted"
+    asyncio.run(main())

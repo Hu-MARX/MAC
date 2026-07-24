@@ -1,0 +1,77 @@
+import asyncio
+from pathlib import Path
+import sys
+import time
+
+from mac.engine import lifecycle, store
+from mac.engine.lifecycle import VerificationEngine
+
+
+def make_goal(tmp_path, status="draft"):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    goal = {
+        "id": "goal_v2", "title": "v2", "brief": "",
+        "status": status, "workspace": str(workspace),
+        "tick_count": 0, "summary": "", "created_at": time.time(),
+    }
+    store.insert("goals", goal)
+    return goal, workspace
+
+
+def approve_test_plan(goal_id, criteria, commands=None):
+    plan = store.create_plan(goal_id, "plan", [{
+        "title": "implement", "allowed_paths": [""],
+        "acceptance_criteria": criteria,
+        "verification_commands": commands or [],
+    }])
+    store.update("plans", "id", plan["id"], {
+        "status": "approved", "approved_at": time.time(),
+    })
+    return plan
+
+
+def test_lifecycle_rejects_invalid_transitions(tmp_path):
+    make_goal(tmp_path)
+    lifecycle.transition("goal_v2", "planning")
+    try:
+        lifecycle.transition("goal_v2", "accepted")
+    except ValueError as exc:
+        assert "invalid goal transition" in str(exc)
+    else:
+        raise AssertionError("invalid transition must fail")
+
+
+def test_evidence_based_verification_passes(tmp_path):
+    goal, workspace = make_goal(tmp_path, "implemented")
+    (workspace / "result.txt").write_text("ok", encoding="utf-8")
+    approve_test_plan(goal["id"], [
+        {"type": "file_exists", "path": "result.txt"},
+    ], [[sys.executable, "-c", "print('verified')"]])
+
+    result = asyncio.run(VerificationEngine().verify_goal(goal["id"]))
+    assert result["passed"] is True
+    assert result["goal"]["status"] == "awaiting_acceptance"
+    assert {v["status"] for v in result["verifications"]} == {"passed"}
+    lifecycle.transition(goal["id"], "accepted")
+    assert store.get("goals", "id", goal["id"])["status"] == "accepted"
+
+
+def test_agent_exit_is_not_acceptance_evidence(tmp_path):
+    goal, _ = make_goal(tmp_path, "implemented")
+    approve_test_plan(goal["id"], [
+        {"type": "file_exists", "path": "missing.txt"},
+    ])
+    result = asyncio.run(VerificationEngine().verify_goal(goal["id"]))
+    assert result["passed"] is False
+    assert result["goal"]["status"] == "implemented"
+
+
+def test_manual_verification_waits_for_user(tmp_path):
+    goal, _ = make_goal(tmp_path, "implemented")
+    approve_test_plan(goal["id"], [
+        {"type": "pie", "instructions": "在 PIE 中确认效果"},
+    ])
+    result = asyncio.run(VerificationEngine().verify_goal(goal["id"]))
+    assert result["waiting_user"] is True
+    assert result["goal"]["status"] == "waiting_user"

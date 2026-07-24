@@ -19,7 +19,7 @@ class GitBaseline:
 
 def _git(repository: Path, *args: str) -> str:
     result = subprocess.run(
-        ["git", "-c", f"safe.directory={repository}", *args],
+        ["git", "-c", f"safe.directory={repository.as_posix()}", *args],
         cwd=repository, capture_output=True, text=True, encoding="utf-8",
         errors="replace", check=False)
     if result.returncode:

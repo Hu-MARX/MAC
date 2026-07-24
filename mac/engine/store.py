@@ -7,7 +7,7 @@ from pathlib import Path
 
 from .. import config
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_meta (
@@ -126,6 +126,79 @@ CREATE TABLE IF NOT EXISTS resource_locks (
     goal_id TEXT NOT NULL,
     acquired_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS projects (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    root_path TEXT NOT NULL UNIQUE,
+    kind TEXT NOT NULL DEFAULT 'generic',
+    workspace_mode TEXT NOT NULL DEFAULT 'worktree',
+    created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS plans (
+    id TEXT PRIMARY KEY,
+    goal_id TEXT NOT NULL,
+    version INTEGER NOT NULL DEFAULT 1,
+    status TEXT NOT NULL DEFAULT 'draft',
+    summary TEXT NOT NULL DEFAULT '',
+    created_at REAL NOT NULL,
+    approved_at REAL,
+    UNIQUE(goal_id, version)
+);
+CREATE TABLE IF NOT EXISTS steps (
+    id TEXT PRIMARY KEY,
+    goal_id TEXT NOT NULL,
+    plan_id TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    risk TEXT NOT NULL DEFAULT 'safe',
+    role TEXT NOT NULL DEFAULT 'executor',
+    agent_id TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending',
+    acceptance_criteria TEXT NOT NULL DEFAULT '[]',
+    verification_commands TEXT NOT NULL DEFAULT '[]',
+    allowed_paths TEXT NOT NULL DEFAULT '[]',
+    attempts INTEGER NOT NULL DEFAULT 0,
+    created_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_steps_goal_position
+    ON steps(goal_id, position);
+CREATE TABLE IF NOT EXISTS approvals (
+    id TEXT PRIMARY KEY,
+    goal_id TEXT NOT NULL,
+    step_id TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    scope TEXT NOT NULL DEFAULT 'step',
+    request TEXT NOT NULL DEFAULT '{}',
+    response TEXT NOT NULL DEFAULT '',
+    created_at REAL NOT NULL,
+    resolved_at REAL
+);
+CREATE INDEX IF NOT EXISTS idx_approvals_goal_status
+    ON approvals(goal_id, status);
+CREATE TABLE IF NOT EXISTS verifications (
+    id TEXT PRIMARY KEY,
+    goal_id TEXT NOT NULL,
+    step_id TEXT NOT NULL DEFAULT '',
+    criterion_type TEXT NOT NULL,
+    command TEXT NOT NULL DEFAULT '',
+    cwd TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL,
+    exit_code INTEGER,
+    output TEXT NOT NULL DEFAULT '',
+    evidence TEXT NOT NULL DEFAULT '{}',
+    created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS artifacts (
+    id TEXT PRIMARY KEY,
+    goal_id TEXT NOT NULL,
+    step_id TEXT NOT NULL DEFAULT '',
+    path TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'file',
+    sha256 TEXT NOT NULL DEFAULT '',
+    created_at REAL NOT NULL
+);
 """
 
 
@@ -167,6 +240,18 @@ def _migrate(conn: sqlite3.Connection) -> None:
         ("cost", "ALTER TABLE runs ADD COLUMN cost REAL"),
     ):
         if col not in runs_cols:
+            conn.execute(ddl)
+
+    goals_cols = cols("goals")
+    for col, ddl in (
+        ("project_id", "ALTER TABLE goals ADD COLUMN project_id TEXT NOT NULL DEFAULT ''"),
+        ("mode", "ALTER TABLE goals ADD COLUMN mode TEXT NOT NULL DEFAULT 'cautious'"),
+        ("cost_profile", "ALTER TABLE goals ADD COLUMN cost_profile TEXT NOT NULL DEFAULT 'balanced'"),
+        ("workspace_mode", "ALTER TABLE goals ADD COLUMN workspace_mode TEXT NOT NULL DEFAULT 'isolated'"),
+        ("source_workspace", "ALTER TABLE goals ADD COLUMN source_workspace TEXT NOT NULL DEFAULT ''"),
+        ("baseline", "ALTER TABLE goals ADD COLUMN baseline TEXT NOT NULL DEFAULT '{}'"),
+    ):
+        if col not in goals_cols:
             conn.execute(ddl)
 
     conn.execute(
@@ -399,3 +484,130 @@ def release_locks_for_run(run_id: str) -> int:
         cur = conn.execute(
             "DELETE FROM resource_locks WHERE holder_run_id = ?", (run_id,))
         return cur.rowcount
+
+
+# ---------- projects, plans, approvals, and verification evidence ----------
+
+def create_project(name: str, root_path: str, kind: str = "generic",
+                   workspace_mode: str = "worktree") -> dict:
+    existing = query(
+        "SELECT * FROM projects WHERE root_path = ?", (root_path,))
+    if existing:
+        return existing[0]
+    row = {
+        "id": new_id("project"), "name": name, "root_path": root_path,
+        "kind": kind, "workspace_mode": workspace_mode,
+        "created_at": time.time(),
+    }
+    return insert("projects", row)
+
+
+def create_plan(goal_id: str, summary: str, steps: list[dict]) -> dict:
+    versions = query(
+        "SELECT COALESCE(MAX(version), 0) AS v FROM plans WHERE goal_id = ?",
+        (goal_id,))
+    version = int(versions[0]["v"]) + 1
+    plan = {
+        "id": new_id("plan"), "goal_id": goal_id, "version": version,
+        "status": "draft", "summary": summary,
+        "created_at": time.time(), "approved_at": None,
+    }
+    insert("plans", plan)
+    for position, spec in enumerate(steps, 1):
+        insert("steps", {
+            "id": new_id("step"), "goal_id": goal_id, "plan_id": plan["id"],
+            "position": position, "title": spec["title"],
+            "description": spec.get("description", ""),
+            "risk": spec.get("risk", "safe"),
+            "role": spec.get("role", "executor"),
+            "agent_id": spec.get("agent_id", ""),
+            "status": "pending",
+            "acceptance_criteria": json.dumps(
+                spec.get("acceptance_criteria", []), ensure_ascii=False),
+            "verification_commands": json.dumps(
+                spec.get("verification_commands", []), ensure_ascii=False),
+            "allowed_paths": json.dumps(
+                spec.get("allowed_paths", []), ensure_ascii=False),
+            "attempts": 0, "created_at": time.time(),
+        })
+    return plan_detail(goal_id, version)
+
+
+def plan_detail(goal_id: str, version: int | None = None) -> dict | None:
+    if version is None:
+        rows = query(
+            "SELECT * FROM plans WHERE goal_id = ? ORDER BY version DESC LIMIT 1",
+            (goal_id,))
+    else:
+        rows = query(
+            "SELECT * FROM plans WHERE goal_id = ? AND version = ?",
+            (goal_id, version))
+    if not rows:
+        return None
+    plan = rows[0]
+    steps = query(
+        "SELECT * FROM steps WHERE plan_id = ? ORDER BY position",
+        (plan["id"],))
+    for step in steps:
+        for field in (
+                "acceptance_criteria", "verification_commands",
+                "allowed_paths"):
+            step[field] = json.loads(step[field] or "[]")
+    plan["steps"] = steps
+    return plan
+
+
+def request_approval(goal_id: str, kind: str, request: dict,
+                     step_id: str = "", scope: str = "step") -> dict:
+    row = {
+        "id": new_id("approval"), "goal_id": goal_id,
+        "step_id": step_id, "kind": kind, "status": "pending",
+        "scope": scope, "request": json.dumps(request, ensure_ascii=False),
+        "response": "", "created_at": time.time(), "resolved_at": None,
+    }
+    return insert("approvals", row)
+
+
+def resolve_approval(approval_id: str, approved: bool,
+                     response: str = "") -> dict | None:
+    row = get("approvals", "id", approval_id)
+    if not row or row["status"] != "pending":
+        return row
+    update("approvals", "id", approval_id, {
+        "status": "approved" if approved else "rejected",
+        "response": response, "resolved_at": time.time(),
+    })
+    return get("approvals", "id", approval_id)
+
+
+def approvals_of_goal(goal_id: str) -> list[dict]:
+    rows = query(
+        "SELECT * FROM approvals WHERE goal_id = ? ORDER BY created_at",
+        (goal_id,))
+    for row in rows:
+        row["request"] = json.loads(row["request"] or "{}")
+    return rows
+
+
+def add_verification(goal_id: str, step_id: str, criterion_type: str,
+                     status: str, command: str = "", cwd: str = "",
+                     exit_code: int | None = None, output: str = "",
+                     evidence: dict | None = None) -> dict:
+    row = {
+        "id": new_id("verify"), "goal_id": goal_id,
+        "step_id": step_id, "criterion_type": criterion_type,
+        "command": command, "cwd": cwd, "status": status,
+        "exit_code": exit_code, "output": output[-20000:],
+        "evidence": json.dumps(evidence or {}, ensure_ascii=False),
+        "created_at": time.time(),
+    }
+    return insert("verifications", row)
+
+
+def verifications_of_goal(goal_id: str) -> list[dict]:
+    rows = query(
+        "SELECT * FROM verifications WHERE goal_id = ? ORDER BY created_at",
+        (goal_id,))
+    for row in rows:
+        row["evidence"] = json.loads(row["evidence"] or "{}")
+    return rows
