@@ -92,6 +92,7 @@ def test_hermes_profile_applies_recorded_run_limits(tmp_path, monkeypatch):
     assert isolated["memory"]["user_profile_enabled"] is False
     argv = runtime_profile.augment_argv(
         profile, ["hermes", "-z", "review"], tmp_path)
+    assert "--ignore-rules" in argv
     assert argv[-2:] == ["-t", "terminal,file"]
 
 

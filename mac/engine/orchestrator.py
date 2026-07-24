@@ -1,5 +1,6 @@
 """Goal orchestration: tick loop driving the master agent."""
 import asyncio
+import json
 import time
 from pathlib import Path
 
@@ -519,7 +520,8 @@ class Orchestrator:
                         parent_run_id: str | None, agent_id: str = "",
                         model_profile_id: str = "",
                         selection_reason: str = "",
-                        risk: str = "safe") -> dict | None:
+                        risk: str = "safe",
+                        context_meta: dict | None = None) -> dict | None:
         agent = None
         profile = None
         if model_profile_id:
@@ -559,6 +561,12 @@ class Orchestrator:
                 "然后完成你能做的部分并正常结束。系统会把你的请求弹给用户，"
                 "并把用户的反馈转交主 agent 决定后续（继续执行或进入审查）。")
         from .run_policy import prepare_run
+        evidence = prepare_run(goal, role, risk).evidence(prompt)
+        if context_meta:
+            evidence["context_meta"] = json.dumps(
+                context_meta, ensure_ascii=False)
+            evidence["context_chars"] = int(
+                context_meta.get("chars") or len(prompt))
         run = {
             "id": store.new_id("run"), "goal_id": goal["id"], "role": role,
             "agent_id": agent["id"], "title": title, "prompt": prompt,
@@ -569,7 +577,7 @@ class Orchestrator:
             "model": (profile or {}).get("model", agent.get("model", "")),
             "model_profile_id": model_profile_id,
             "selection_reason": selection_reason,
-            **prepare_run(goal, role, risk).evidence(prompt),
+            **evidence,
         }
         store.insert("runs", run)
         from .mcp_policy import McpPolicy, UNREAL_SERVER

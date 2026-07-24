@@ -244,6 +244,38 @@ def parse_structured_plan(text: str) -> dict | None:
     return None
 
 
+def parse_reviewer_result(text: str) -> dict | None:
+    """Extract the stable Reviewer verdict without depending on prose."""
+    cleaned = adapter.strip_ansi(text or "")
+    candidates = JSON_BLOCK_RE.findall(cleaned)
+    candidates.extend(
+        match.group(0)
+        for match in re.finditer(r"\{[^{}]*\"verdict\"[^{}]*\}", cleaned, re.S))
+    for raw in reversed(candidates):
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError:
+            continue
+        verdict = str(data.get("verdict", "")).upper()
+        if verdict not in ("PASS", "FAIL"):
+            continue
+        issues = data.get("blocking_issues")
+        if not isinstance(issues, list):
+            issues = []
+        return {
+            "verdict": verdict,
+            "blocking_issues": [str(item)[:2000] for item in issues[:20]],
+            "warnings": (
+                data.get("warnings")
+                if isinstance(data.get("warnings"), list) else []),
+            "evidence_checked": (
+                data.get("evidence_checked")
+                if isinstance(data.get("evidence_checked"), list) else []),
+            "needs_more_context": bool(data.get("needs_more_context", False)),
+        }
+    return None
+
+
 def parse_actions(text: str) -> list[dict] | None:
     """Extract the actions array from master output; None on failure."""
     text = adapter.strip_ansi(text or "")

@@ -185,14 +185,16 @@ def augment_argv(profile: RuntimeProfile | None, argv: list[str],
                  workspace: Path) -> list[str]:
     if profile and profile.kind == "kimi":
         argv.extend(["--add-dir", str(workspace)])
-    elif profile and profile.kind == "hermes" and "-t" not in argv:
+    elif profile and profile.kind == "hermes":
+        if "--ignore-rules" not in argv:
+            argv.append("--ignore-rules")
         toolsets = {
             "planner": "todo",
             "executor-write": "terminal,file,code_execution",
             "reviewer-read": "terminal,file",
         }
         selected = toolsets.get(profile.tool_profile)
-        if selected:
+        if selected and "-t" not in argv:
             argv.extend(["-t", selected])
     return argv
 

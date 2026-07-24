@@ -5,7 +5,8 @@ import asyncio
 from pathlib import Path
 
 from ..agents import adapter, registry
-from . import lifecycle, model_router, prompts, store
+from . import context_pack, lifecycle, model_router, prompts, store
+from .run_policy import prepare_run
 
 COMPLEXITIES = {"simple", "normal", "risky", "complex"}
 RISKS = {"safe", "important", "destructive", "external"}
@@ -165,24 +166,33 @@ class StructuredOrchestrator:
                 "model_profile_id": profile["id"] if profile else "",
                 "selection_reason": reason,
             })
-            prompt = self._step_prompt(goal, step)
+            pack = self._step_context(goal, step)
             run = await self.orch._dispatch(
-                goal, step["role"], step["title"], prompt, None,
+                goal, step["role"], step["title"], pack.prompt, None,
                 agent_id if step["role"] == "executor" else "",
-                profile["id"] if profile else "", reason, step["risk"])
+                profile["id"] if profile else "", reason, step["risk"],
+                pack.meta)
             if not run:
                 return False
             result = await self.orch.disp.wait(run["id"])
             if result and result["status"] == "done":
+                reviewer_result = prompts.parse_reviewer_result(
+                    result.get("result", ""))
                 review_passed = (
                     step["role"] != "reviewer"
+                    or (reviewer_result or {}).get("verdict") == "PASS"
                     or "MAC_REVIEW: PASS" in (result.get("result") or ""))
                 if not review_passed:
                     store.add_verification(
                         goal["id"], step["id"], "reviewer",
                         "failed", output=result.get("result", ""))
+                    feedback = result.get("result", "")
+                    if reviewer_result and reviewer_result["blocking_issues"]:
+                        feedback = "\n".join(
+                            f"- {item}"
+                            for item in reviewer_result["blocking_issues"])
                     reworked = await self._rework_after_review(
-                        goal, step, result.get("result", ""))
+                        goal, step, feedback)
                     if not reworked:
                         return False
                     continue
@@ -237,16 +247,20 @@ class StructuredOrchestrator:
         target = previous[-1]
         profile_id = target.get("model_profile_id", "")
         reason = "Reviewer 未通过，返回原 Executor 定向修正"
+        pack = self._step_context(goal, target)
         prompt = (
-            self._step_prompt(goal, target)
+            pack.prompt
             + "\n\n【Reviewer 反馈】\n"
             + adapter.cap_text(feedback, 6000)
             + "\n请只修正上述问题，重新执行相关验证，并说明修正证据。")
+        meta = dict(pack.meta)
+        meta["included"] = [*meta.get("included", []), "reviewer_feedback"]
+        meta["chars"] = len(prompt)
         store.update("steps", "id", target["id"], {"status": "running"})
         run = await self.orch._dispatch(
             goal, "executor", target["title"] + "（审查返工）",
             prompt, None, target.get("agent_id", ""),
-            profile_id, reason, target["risk"])
+            profile_id, reason, target["risk"], meta)
         if not run:
             return False
         result = await self.orch.disp.wait(run["id"])
@@ -272,19 +286,13 @@ class StructuredOrchestrator:
         return selected["id"] if selected and selected["id"] not in excluded else ""
 
     @staticmethod
-    def _step_prompt(goal: dict, step: dict) -> str:
-        prompt = (
-            f"任务：{goal['title']}\n步骤：{step['title']}\n"
-            f"说明：{step['description']}\n"
-            f"工作区：{goal['workspace']}\n"
-            f"允许修改：{step['allowed_paths'] or ['工作区内与本步骤直接相关的文件']}\n"
-            "禁止 push、merge、覆盖用户已有改动。完成后说明修改、验证和遗留风险。"
-        )
-        if step["role"] == "reviewer":
-            prompt += (
-                "\n你只能审查，不得修改文件。最终输出必须单独包含 "
-                "MAC_REVIEW: PASS 或 MAC_REVIEW: FAIL；FAIL 时列出阻断问题。")
-        return prompt
+    def _step_context(goal: dict, step: dict) -> context_pack.ContextPack:
+        policy = prepare_run(goal, step["role"], step["risk"])
+        return context_pack.build_context(
+            goal, store.plan_detail(goal["id"]) or {"summary": "", "steps": []},
+            step, runs=store.runs_of_goal(goal["id"]),
+            verifications=store.verifications_of_goal(goal["id"]),
+            max_chars=policy.context_limit)
 
     def _normalize_plan(self, goal: dict, spec: dict) -> dict:
         complexity = spec.get("complexity", "normal")

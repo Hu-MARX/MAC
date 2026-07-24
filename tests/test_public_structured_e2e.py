@@ -126,11 +126,17 @@ def test_public_api_exposes_complete_orchestration_evidence(tmp_path):
             assert executor_run["api_calls"] == 3
             assert executor_run["tokens_total"] == 1500
             assert executor_run["prompt_chars"] > 0
-            assert executor_run["context_chars"] == executor_run["prompt_chars"]
+            assert 0 < executor_run["context_chars"] <= executor_run["prompt_chars"]
             assert executor_run["max_turns"] == 16
             assert executor_run["tool_profile"] == "executor-write"
             assert executor_run["budget_outcome"] == "within_budget"
-            assert executor_run["context_meta"]["version"] == 1
+            assert executor_run["context_meta"]["version"] == 2
+            assert executor_run["context_meta"]["role"] == "executor"
+            reviewer_run = next(
+                run for run in detail["runs"] if run["role"] == "reviewer")
+            assert reviewer_run["context_meta"]["role"] == "reviewer"
+            assert "git_diff" in reviewer_run["context_meta"]["included"]
+            assert "untracked_files" in reviewer_run["context_meta"]["included"]
             assert all(
                 item["status"] == "passed"
                 for item in detail["verifications"])
