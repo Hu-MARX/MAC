@@ -120,6 +120,24 @@ class VerificationResolveIn(BaseModel):
     response: str = ""
 
 
+def _validate_plan_steps(steps: list[dict]) -> None:
+    if not steps or any(not step.get("title") for step in steps):
+        raise HTTPException(400, "plan requires titled steps")
+    for step in steps:
+        commands = step.get("verification_commands", [])
+        if not isinstance(commands, list) or any(
+                not isinstance(command, list)
+                or not command
+                or not all(
+                    isinstance(part, str) and part
+                    for part in command)
+                for command in commands):
+            raise HTTPException(
+                400,
+                "verification_commands must be a list of non-empty "
+                "string argv arrays")
+
+
 def build_router(orch: Orchestrator) -> APIRouter:
     router = APIRouter(prefix="/api")
 
@@ -514,6 +532,9 @@ def build_router(orch: Orchestrator) -> APIRouter:
         access = "read" if body.tool_name in read_tools else "write"
         policy = McpPolicy()
         try:
+            policy.validate_scope(
+                body.token, body.server_name, body.tool_name,
+                access, body.arguments)
             write_approved = (
                 policy.ensure_write_approval(
                     body.token, body.server_name, body.tool_name,
@@ -655,8 +676,7 @@ def build_router(orch: Orchestrator) -> APIRouter:
             raise HTTPException(404, "goal not found")
         if goal["status"] != "planning":
             raise HTTPException(409, "goal is not planning")
-        if not body.steps or any(not step.get("title") for step in body.steps):
-            raise HTTPException(400, "plan requires titled steps")
+        _validate_plan_steps(body.steps)
         plan = store.create_plan(
             goal_id, body.summary, body.steps, complexity=body.complexity)
         lifecycle.transition(goal_id, "awaiting_plan_approval")
@@ -678,8 +698,7 @@ def build_router(orch: Orchestrator) -> APIRouter:
                 "awaiting_plan_approval", "executing",
                 "implemented", "blocked"):
             raise HTTPException(409, "goal cannot revise its plan now")
-        if not body.steps or any(not step.get("title") for step in body.steps):
-            raise HTTPException(400, "revision requires titled steps")
+        _validate_plan_steps(body.steps)
         previous = store.plan_detail(goal_id)
         previous_status = previous["status"] if previous else ""
         if previous:
@@ -768,6 +787,12 @@ def build_router(orch: Orchestrator) -> APIRouter:
         approval = store.get("approvals", "id", approval_id)
         if not approval or approval["goal_id"] != goal_id:
             raise HTTPException(404, "approval not found")
+        if approval["status"] != "pending":
+            desired = "approved" if body.approved else "rejected"
+            if approval["status"] == desired:
+                return _structured_goal_detail(goal_id)
+            raise HTTPException(
+                409, f"approval already resolved as {approval['status']}")
         if approval["kind"] == "budget":
             resolved = store.resolve_approval(
                 approval_id, body.approved, body.response)

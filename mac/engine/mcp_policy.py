@@ -39,6 +39,27 @@ class McpPolicy:
     def authorize(self, token: str, server_name: str, tool_name: str,
                   access: str, arguments: dict,
                   write_approved: bool = False) -> Authorization:
+        grant = self.validate_scope(
+            token, server_name, tool_name, access, arguments)
+        if (access == "write" and grant["access"] != "write"
+                and not write_approved):
+            self._audit(grant, tool_name, access, arguments, "denied", "只读授权")
+            raise PermissionError("当前 Run 只有只读 MCP 权限")
+
+        locked = False
+        if server_name == UNREAL_SERVER and access == "write":
+            locked = store.acquire_resource_lock(
+                UNREAL_WRITE_LOCK, grant["goal_id"], grant["run_id"])
+            if not locked:
+                self._audit(grant, tool_name, access, arguments, "denied", "UE 写锁被占用")
+                raise PermissionError("另一个 Agent 正在写入当前 Unreal Editor 会话")
+
+        self._audit(grant, tool_name, access, arguments, "allowed")
+        return Authorization(grant, tool_name, access, locked)
+
+    def validate_scope(self, token: str, server_name: str, tool_name: str,
+                       access: str, arguments: dict) -> dict:
+        """Reject invalid grants and scope before creating an approval."""
         if not token:
             raise PermissionError("缺少任务级 MCP 令牌")
         grant = store.active_mcp_grant(_token_hash(token), server_name)
@@ -46,11 +67,6 @@ class McpPolicy:
             raise PermissionError("MCP 授权不存在或已撤销")
         if not hmac.compare_digest(grant["token_hash"], _token_hash(token)):
             raise PermissionError("MCP 令牌无效")
-        if (access == "write" and grant["access"] != "write"
-                and not write_approved):
-            self._audit(grant, tool_name, access, arguments, "denied", "只读授权")
-            raise PermissionError("当前 Run 只有只读 MCP 权限")
-
         allowed = set(grant["scope"].get("allowed_tools") or [])
         if allowed and tool_name not in allowed:
             self._audit(grant, tool_name, access, arguments, "denied", "工具不在授权范围")
@@ -66,17 +82,7 @@ class McpPolicy:
                 grant, tool_name, access, arguments, "denied",
                 "资源路径超出授权范围")
             raise PermissionError("Unreal 资源路径超出当前任务授权范围")
-
-        locked = False
-        if server_name == UNREAL_SERVER and access == "write":
-            locked = store.acquire_resource_lock(
-                UNREAL_WRITE_LOCK, grant["goal_id"], grant["run_id"])
-            if not locked:
-                self._audit(grant, tool_name, access, arguments, "denied", "UE 写锁被占用")
-                raise PermissionError("另一个 Agent 正在写入当前 Unreal Editor 会话")
-
-        self._audit(grant, tool_name, access, arguments, "allowed")
-        return Authorization(grant, tool_name, access, locked)
+        return grant
 
     def ensure_write_approval(self, token: str, server_name: str,
                               tool_name: str, arguments: dict) -> bool:

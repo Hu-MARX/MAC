@@ -134,3 +134,13 @@ Git 范围验证同时检查已跟踪改动与未跟踪文件，并按路径边�
 ```powershell
 $env:MAC_UNREAL_MCP_DIR = "F:\UE5Projects\unreal-mcp\Python"
 ```
+
+在已打开并启用 UnrealMCP 插件的测试项目上，可运行可回滚的真实网关验收：
+
+```powershell
+.venv\Scripts\python.exe -m scripts.acceptance.ue_gateway_smoke `
+  --project "F:\UE5Projects\YourProject"
+```
+
+脚本会验证任务级授权、审批、临时 Actor 读写、破坏性操作逐次审批、UE 单写锁、
+审计和锁释放，随后把任务置为 `waiting_user`，等待用户完成 PIE/视觉确认。

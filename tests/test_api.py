@@ -76,7 +76,7 @@ def test_api_flow(app):
 
 
 def test_task_scoped_mcp_gateway(app, monkeypatch):
-    from mac.engine import unreal_bridge
+    from mac.engine import store, unreal_bridge
     from mac.engine.mcp_policy import McpPolicy, UNREAL_SERVER
 
     async def fake_list_tools():
@@ -112,6 +112,8 @@ def test_task_scoped_mcp_gateway(app, monkeypatch):
                 "tool_name": "spawn_actor", "arguments": {},
             })
             assert denied.status_code == 403
+            assert "工具未获授权" in denied.json()["detail"]
+            assert store.approvals_of_goal("goal_gateway") == []
     asyncio.run(main())
 
 
@@ -353,12 +355,63 @@ def test_v2_budget_increase_requires_approval_and_is_audited(app, tmp_path):
             assert approved.status_code == 200, approved.text
             assert approved.json()["goal"]["max_tokens"] == 200
 
+            repeated = await client.post(
+                f"/api/v2/goals/{goal_id}/approvals/{approval['id']}",
+                json={"approved": True, "response": "duplicate delivery"})
+            assert repeated.status_code == 200, repeated.text
+            assert repeated.json()["goal"]["max_tokens"] == 200
+
             public = (
                 await client.get(f"/api/goals/{goal_id}")).json()
+            changes = [
+                item for item in public["decisions"]
+                if item["kind"] == "budget_change"
+            ]
+            assert len(changes) == 1
             assert any(
                 item["kind"] == "budget_change"
                 and "100" in item["content"]
                 and "200" in item["content"]
                 for item in public["decisions"])
+
+    asyncio.run(main())
+
+
+def test_v2_plan_rejects_flattened_verification_command_at_submission(
+        app, tmp_path):
+    repo = tmp_path / "project"
+    repo.mkdir()
+
+    async def main():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+                transport=transport, base_url="http://test") as client:
+            created = await client.post("/api/v2/goals", json={
+                "title": "reject malformed verification command",
+                "project_path": str(repo),
+                "workspace_mode": "direct",
+                "auto_plan": False,
+            })
+            goal_id = created.json()["goal"]["id"]
+
+            submitted = await client.post(
+                f"/api/v2/goals/{goal_id}/plan", json={
+                    "summary": "malformed PowerShell fixture",
+                    "steps": [{
+                        "title": "verify",
+                        "verification_commands": [
+                            "python", "-m", "pytest", "-q",
+                        ],
+                    }],
+                })
+
+            assert submitted.status_code == 400
+            assert submitted.json()["detail"] == (
+                "verification_commands must be a list of non-empty "
+                "string argv arrays")
+            detail = (
+                await client.get(f"/api/v2/goals/{goal_id}")).json()
+            assert detail["goal"]["status"] == "planning"
+            assert detail["plan"] is None
 
     asyncio.run(main())
