@@ -22,13 +22,31 @@ run.bat          # Windows 双击 / 或 .venv\Scripts\python.exe -m mac.main
 ## 用法
 
 1. **Agent 设置**页：确认 master / executor / reviewer 三个角色绑定的 CLI agent（默认 kimi / hermes / opencode），可添加自定义 agent（任何支持 one-shot 的 CLI），并可为每个 agent 配置供应商/API Key/模型/思考强度。执行池（executor pool）允许主 agent 按任务难度自主选择执行 agent。
-2. **目标看板**页：输入目标（标题可留空，主 agent 自动总结），创建后主 agent 自动开工——制定 plan.md、派任务、审查、驳回、修正，全过程实时可见（右侧实时日志 + 心跳计时 + token 统计）。
+2. **目标看板**页：默认启用结构化安全流程。任务先进入计划审批，随后按自动/审慎/手动模式处理新增步骤和风险操作；页面显示预算、审批、验证证据与最终验收状态。
 3. 可随时**中断/暂停/恢复/终止/介入**（介入消息会进入主 agent 的下一次决策上下文）。
+
+### CLI
+
+服务启动后可用可靠 CLI 操作同一套结构化流程：
+
+```powershell
+bin\macctl.bat create "修复登录问题" --project F:\MyProject
+bin\macctl.bat status <goal_id>
+bin\macctl.bat plan <goal_id> plan.json
+bin\macctl.bat approve <goal_id> <approval_id>
+bin\macctl.bat implemented <goal_id>
+bin\macctl.bat verify <goal_id>
+bin\macctl.bat accept <goal_id>
+bin\macctl.bat agents
+```
+
+`plan.json` 格式为 `{"summary":"...","steps":[{"title":"..."}]}`。
 
 ## Agent 协议与 MCP
 
 - **JSON 编排模式（当前默认）**：主 agent 输出结构化动作，MAC 校验并执行。该模式不依赖、也不会修改 Agent 的个人全局 MCP 配置。
 - **任务级 MCP 网关（第一阶段）**：被授权的 Run 通过 `mac-task-gateway` 间接访问 Unreal MCP。MAC 在服务端检查令牌、读写权限、工具白名单、资源路径和 UE 单写锁，并记录审计日志。
+- Agent 设置页和 `macctl agents` 会明确显示任务 MCP 隔离状态。目前 Codex 已接入任务网关；Kimi、Hermes、OpenCode 的隔离 profile 仍待完成，因此不会虚假宣称获得了任务 MCP。
 - `mac-orchestrator` 旧版全局注册模块暂时保留用于兼容，但应用启动时不再自动调用。
 
 ## 架构
@@ -38,6 +56,9 @@ run.bat          # Windows 双击 / 或 .venv\Scripts\python.exe -m mac.main
 - `mac/mcp_server.py` — MCP 模式的 stdio 桥（工具调用 → 后端 HTTP）
 - `mac/task_gateway.py` — 提供给 Agent 的任务级受控 MCP 网关
 - `mac/engine/mcp_policy.py` — MCP 授权、审计、资源范围和 UE 单写锁
+- `mac/engine/lifecycle.py` — 计划审批、结构化状态机与证据验证
+- `mac/engine/budget.py` / `mode_policy.py` — 成本预算、并行上限和三种任务模式
+- `mac/cli.py` — 与 Web 共用 API 的结构化命令行
 - `mac/agents/` — Codex/Kimi/Hermes/OpenCode profile、统一 CLI 适配与模型目录发现
 - `mac/api/` — REST + WebSocket
 - `mac/ui/` — 无构建步骤的原生 SPA（紫黑主题）

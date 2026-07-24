@@ -44,6 +44,26 @@ class Dispatcher:
                     mcp_token: str = "") -> None:
         completion = self.completions.setdefault(run["id"], asyncio.Event())
         completion.clear()
+        from .budget import BudgetExceeded, check_before_start
+        try:
+            check_before_start(run["goal_id"], run["id"])
+        except BudgetExceeded as exc:
+            store.update("runs", "id", run["id"], {
+                "status": "failed", "ended_at": time.time(),
+                "result": str(exc),
+            })
+            goal = store.get("goals", "id", run["goal_id"])
+            if goal and goal["status"] not in ("done", "accepted", "failed", "cancelled"):
+                store.update("goals", "id", run["goal_id"], {"status": "paused"})
+                store.add_decision(
+                    run["goal_id"], goal.get("tick_count", 0),
+                    "budget", str(exc))
+            await self.on_event("run_finished", {
+                "run_id": run["id"], "goal_id": run["goal_id"],
+                "role": run["role"], "status": "failed", "exit_code": None,
+            })
+            completion.set()
+            return
         usage_path = str(workspace / "logs" / f"{run['id']}.usage.json")
         log_path = workspace / "logs" / f"{run['id']}.log"
         log_path.parent.mkdir(parents=True, exist_ok=True)
@@ -199,6 +219,8 @@ class Dispatcher:
             "tokens_estimated": 1 if usage["estimated"] else 0,
             "model": usage.get("model", ""), "cost": usage.get("cost"),
         })
+        from .budget import enforce_after_run
+        enforce_after_run(row["goal_id"])
         await self.on_event("run_finished", {
             "run_id": run_id, "goal_id": row["goal_id"], "role": row["role"],
             "status": status, "exit_code": rc,

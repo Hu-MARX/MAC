@@ -1,0 +1,50 @@
+import time
+
+import pytest
+
+from mac.engine import budget, mode_policy, store
+
+
+def make_goal(**limits):
+    row = {
+        "id": "goal_budget", "title": "budget", "brief": "",
+        "status": "executing", "workspace": "/tmp/x",
+        "tick_count": 0, "summary": "", "created_at": time.time(),
+        **limits,
+    }
+    store.insert("goals", row)
+    return row
+
+
+def test_budget_blocks_calls_and_parallel_runs():
+    make_goal(max_calls=1, max_parallel=1)
+    store.insert("runs", {
+        "id": "existing", "goal_id": "goal_budget", "role": "executor",
+        "agent_id": "a", "title": "x", "prompt": "", "status": "done",
+        "created_at": time.time(), "parent_run_id": None,
+    })
+    with pytest.raises(budget.BudgetExceeded, match="调用次数"):
+        budget.check_before_start("goal_budget", "new")
+
+
+def test_budget_profile_defaults_are_bounded():
+    assert budget.defaults("cost")["max_parallel"] == 1
+    assert budget.defaults("balanced")["max_tokens"] < \
+        budget.defaults("quality")["max_tokens"]
+    assert budget.HARD_MAX_PARALLEL == 6
+
+
+def test_mode_policy_matrix():
+    assert mode_policy.evaluate(
+        "automatic", "initial_plan").required is True
+    assert mode_policy.evaluate(
+        "automatic", "step", planned=False).required is False
+    assert mode_policy.evaluate(
+        "cautious", "step", planned=False).required is True
+    assert mode_policy.evaluate(
+        "manual", "step", planned=True).required is True
+    assert mode_policy.evaluate(
+        "manual", "mechanical_verification").required is False
+    decision = mode_policy.evaluate(
+        "automatic", "delete", risk="destructive")
+    assert decision.required is True and decision.suggested_scope == "once"

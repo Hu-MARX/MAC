@@ -1,0 +1,42 @@
+import json
+
+from mac import cli
+
+
+def test_create_command_uses_safe_structured_defaults(monkeypatch):
+    captured = {}
+
+    def fake_request(base_url, method, path, body=None):
+        captured.update(
+            base_url=base_url, method=method, path=path, body=body)
+        return {"id": "goal_test"}
+
+    monkeypatch.setattr(cli, "request", fake_request)
+    args = cli.build_parser().parse_args(["create", "demo", "--project", "."])
+
+    assert cli.execute(args) == {"id": "goal_test"}
+    assert captured["path"] == "/api/v2/goals"
+    assert captured["body"]["mode"] == "cautious"
+    assert captured["body"]["cost_profile"] == "balanced"
+    assert captured["body"]["workspace_mode"] == "auto"
+
+
+def test_plan_command_reads_utf8_json(tmp_path, monkeypatch):
+    plan_file = tmp_path / "plan.json"
+    plan_file.write_text(json.dumps({
+        "summary": "计划",
+        "steps": [{"title": "验证"}],
+    }, ensure_ascii=False), encoding="utf-8")
+    captured = {}
+
+    def fake_request(_base_url, method, path, body=None):
+        captured.update(method=method, path=path, body=body)
+        return {"ok": True}
+
+    monkeypatch.setattr(cli, "request", fake_request)
+    args = cli.build_parser().parse_args(
+        ["plan", "goal_1", str(plan_file)])
+
+    assert cli.execute(args) == {"ok": True}
+    assert captured["body"]["summary"] == "计划"
+    assert captured["body"]["steps"][0]["title"] == "验证"

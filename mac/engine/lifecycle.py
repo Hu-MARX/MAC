@@ -44,6 +44,7 @@ def transition(goal_id: str, target: str) -> dict:
 
 def approve_plan(goal_id: str, approval_id: str,
                  response: str = "") -> dict:
+    from .mode_policy import evaluate
     approval = store.get("approvals", "id", approval_id)
     if not approval or approval["goal_id"] != goal_id:
         raise KeyError("approval not found")
@@ -56,6 +57,18 @@ def approve_plan(goal_id: str, approval_id: str,
     store.update("plans", "id", plan["id"], {
         "status": "approved", "approved_at": __import__("time").time(),
     })
+    goal = store.get("goals", "id", goal_id)
+    for step in plan["steps"]:
+        decision = evaluate(
+            goal.get("mode") or "cautious", "step",
+            risk=step.get("risk") or "safe", planned=True)
+        if decision.required:
+            store.request_approval(
+                goal_id, "step", {
+                    "step_id": step["id"], "title": step["title"],
+                    "reason": decision.reason, "risk": step["risk"],
+                },
+                step_id=step["id"], scope=decision.suggested_scope)
     return transition(goal_id, "executing")
 
 
@@ -66,6 +79,14 @@ def reject_plan(goal_id: str, approval_id: str,
         raise KeyError("approval not found")
     store.resolve_approval(approval_id, False, response)
     return transition(goal_id, "cancelled")
+
+
+def step_can_execute(goal_id: str, step_id: str) -> bool:
+    approvals = store.query(
+        "SELECT status FROM approvals WHERE goal_id = ? AND step_id = ? "
+        "AND kind = 'step' ORDER BY created_at",
+        (goal_id, step_id))
+    return not approvals or all(row["status"] == "approved" for row in approvals)
 
 
 class VerificationEngine:

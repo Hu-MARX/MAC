@@ -26,7 +26,19 @@
       <div id="new-goal-form" hidden>
         <input id="goal-title" placeholder="目标标题（留空则由主 agent 自动总结）">
         <textarea id="goal-brief" rows="3" placeholder="需求描述（写给主 agent 的背景）"></textarea>
-        <button id="btn-create-goal">创建并启动</button>
+        <label class="inline-check"><input id="goal-v2" type="checkbox" checked> 使用结构化安全流程</label>
+        <input id="goal-project" placeholder="项目目录（可选，Git 项目默认创建 worktree）">
+        <select id="goal-mode">
+          <option value="cautious">审慎模式（默认）</option>
+          <option value="automatic">自动模式</option>
+          <option value="manual">手动模式</option>
+        </select>
+        <select id="goal-cost">
+          <option value="balanced">质量与成本平衡</option>
+          <option value="quality">质量优先</option>
+          <option value="cost">成本优先</option>
+        </select>
+        <button id="btn-create-goal">创建任务</button>
       </div>
       <div id="goal-list"></div>
     </aside>
@@ -49,6 +61,34 @@
         <p id="gd-brief" class="muted"></p>
         <p id="gd-summary"></p>
         <p id="gd-tokens" class="tokens"></p>
+
+        <section id="v2-panel" class="v2-panel" hidden>
+          <h3>结构化任务控制</h3>
+          <p id="v2-budget" class="tokens"></p>
+          <div id="v2-plan-editor" hidden>
+            <p class="muted">当前检查点使用 JSON 编写结构化步骤；后续将由 Master 自动生成。</p>
+            <textarea id="v2-plan-json" rows="10">{
+  "summary": "实施并验证任务",
+  "steps": [
+    {
+      "title": "实施",
+      "risk": "safe",
+      "allowed_paths": [],
+      "acceptance_criteria": [],
+      "verification_commands": []
+    }
+  ]
+}</textarea>
+            <button id="btn-v2-submit-plan">提交计划等待审批</button>
+          </div>
+          <div id="v2-approvals"></div>
+          <div class="controls">
+            <button id="btn-v2-implemented">标记已实施</button>
+            <button id="btn-v2-verify">运行验收</button>
+            <button id="btn-v2-accept">最终接受</button>
+          </div>
+          <div id="v2-verifications"></div>
+        </section>
 
         <h3>方案 plan.md</h3>
         <pre id="gd-plan" class="plan"></pre>
@@ -109,8 +149,6 @@
   <p class="muted">参数模板占位符：<code>{prompt}</code> 任务指令、<code>{workspace}</code> 工作目录、<code>{usage}</code> token 用量输出文件路径。</p>
 </main>
 
-<script src="/static/app.js"></script>
-
 <!-- 用户操作请求弹窗 -->
 <div id="ua-modal" class="modal-overlay" hidden>
   <div class="modal">
@@ -129,5 +167,6 @@
     </div>
   </div>
 </div>
+<script src="/static/app.js"></script>
 </body>
 </html>

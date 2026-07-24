@@ -7,7 +7,7 @@ from pathlib import Path
 
 from .. import config
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_meta (
@@ -250,6 +250,11 @@ def _migrate(conn: sqlite3.Connection) -> None:
         ("workspace_mode", "ALTER TABLE goals ADD COLUMN workspace_mode TEXT NOT NULL DEFAULT 'isolated'"),
         ("source_workspace", "ALTER TABLE goals ADD COLUMN source_workspace TEXT NOT NULL DEFAULT ''"),
         ("baseline", "ALTER TABLE goals ADD COLUMN baseline TEXT NOT NULL DEFAULT '{}'"),
+        ("max_calls", "ALTER TABLE goals ADD COLUMN max_calls INTEGER NOT NULL DEFAULT 0"),
+        ("max_tokens", "ALTER TABLE goals ADD COLUMN max_tokens INTEGER NOT NULL DEFAULT 0"),
+        ("max_minutes", "ALTER TABLE goals ADD COLUMN max_minutes INTEGER NOT NULL DEFAULT 0"),
+        ("max_parallel", "ALTER TABLE goals ADD COLUMN max_parallel INTEGER NOT NULL DEFAULT 1"),
+        ("max_attempts", "ALTER TABLE goals ADD COLUMN max_attempts INTEGER NOT NULL DEFAULT 3"),
     ):
         if col not in goals_cols:
             conn.execute(ddl)

@@ -75,3 +75,22 @@ def test_manual_verification_waits_for_user(tmp_path):
     result = asyncio.run(VerificationEngine().verify_goal(goal["id"]))
     assert result["waiting_user"] is True
     assert result["goal"]["status"] == "waiting_user"
+
+
+def test_manual_mode_creates_step_approvals(tmp_path):
+    goal, _ = make_goal(tmp_path, "planning")
+    store.update("goals", "id", goal["id"], {"mode": "manual"})
+    plan = store.create_plan(goal["id"], "manual plan", [{
+        "title": "safe step", "risk": "safe",
+    }])
+    lifecycle.transition(goal["id"], "awaiting_plan_approval")
+    approval = store.request_approval(
+        goal["id"], "plan", {"plan_id": plan["id"]}, scope="task")
+    lifecycle.approve_plan(goal["id"], approval["id"])
+    step = store.plan_detail(goal["id"])["steps"][0]
+    assert lifecycle.step_can_execute(goal["id"], step["id"]) is False
+    step_approval = [
+        a for a in store.approvals_of_goal(goal["id"])
+        if a["kind"] == "step"][0]
+    store.resolve_approval(step_approval["id"], True)
+    assert lifecycle.step_can_execute(goal["id"], step["id"]) is True

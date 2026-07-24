@@ -88,3 +88,25 @@ def test_prompt_via_stdin(tmp_path):
         assert row["status"] == "done"
         assert "STDIN-GOT:stdin 传输的提示词内容" in row["result"]
     asyncio.run(main())
+
+
+def test_dispatcher_enforces_budget_before_spawn(tmp_path):
+    store.insert("goals", {
+        "id": "g1", "title": "budget", "brief": "",
+        "status": "executing", "workspace": str(tmp_path),
+        "tick_count": 0, "summary": "", "created_at": time.time(),
+        "max_calls": 1,
+    })
+    previous = make_run(status="done")
+
+    async def main():
+        events = []
+        disp = Dispatcher(collect(events))
+        run = make_run()
+        await disp.start(run, make_agent(["--role", "executor"]), tmp_path)
+        row = await disp.wait(run["id"])
+        assert row["status"] == "failed"
+        assert "调用次数" in row["result"]
+        assert store.get("goals", "id", "g1")["status"] == "paused"
+        assert run["id"] not in disp.procs
+    asyncio.run(main())

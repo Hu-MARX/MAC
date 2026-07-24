@@ -18,6 +18,11 @@ let agents = [];
 const liveLogs = {};   // run_id -> accumulated text (capped)
 const ROLE_LABELS = { master: "主 agent（规划/调度）", executor: "执行 agent", reviewer: "审查 agent" };
 const LIVE_LOG_CAP = 30000;
+const V2_STATES = new Set([
+  "draft", "planning", "awaiting_plan_approval", "executing",
+  "implemented", "verifying", "verified", "awaiting_acceptance",
+  "accepted", "waiting_user", "blocked", "cancelled",
+]);
 
 /* ---------- tabs ---------- */
 document.querySelectorAll(".tab").forEach((b) => {
@@ -142,12 +147,15 @@ const EFFORT_OPTIONS = {
 
 function detectKind(cli) {
   const name = cli.split(/[\\/]/).pop().toLowerCase();
-  for (const k of ["kimi", "hermes", "opencode"]) if (name.startsWith(k)) return k;
+  for (const k of ["codex", "kimi", "hermes", "opencode"]) if (name.startsWith(k)) return k;
   return "custom";
 }
 
 function renderAgentCard(wrap, a) {
   const kind = detectKind(a.cli);
+  const caps = a.capabilities || {};
+  const mcpLabel = caps.controlled_mcp ? "任务 MCP 已隔离" : "任务 MCP 待隔离";
+  const mcpClass = caps.controlled_mcp ? "ready" : "pending";
   const card = document.createElement("div");
   card.className = "agent-card";
   const efforts = EFFORT_OPTIONS[kind] || [];
@@ -161,6 +169,7 @@ function renderAgentCard(wrap, a) {
     <div class="ac-head">
       <span class="ac-name"><input data-f="name" value="${escapeHtml(a.name)}" class="ac-name-input"></span>
       <span class="kind-badge">${kind}</span>
+      <span class="mcp-badge ${mcpClass}" title="MAC 是否能按任务授予 MCP，而不修改个人全局配置">${mcpLabel}</span>
       <span class="ac-cli"><code>${escapeHtml(a.cli)}</code></span>
       <span class="ac-cfg" data-role="cfg"></span>
       <span class="spacer"></span>
@@ -366,8 +375,22 @@ $("#btn-create-goal").onclick = async () => {
   const title = $("#goal-title").value.trim();
   const brief = $("#goal-brief").value.trim();
   if (!title && !brief) { alert("请填写需求描述（或标题）"); return; }
-  const g = await api.send("POST", "/api/goals", { title, brief });
+  let g;
+  if ($("#goal-v2").checked) {
+    const d = await api.send("POST", "/api/v2/goals", {
+      title: title || brief.slice(0, 30),
+      brief,
+      project_path: $("#goal-project").value.trim(),
+      mode: $("#goal-mode").value,
+      cost_profile: $("#goal-cost").value,
+      workspace_mode: "auto",
+    });
+    g = d.goal;
+  } else {
+    g = await api.send("POST", "/api/goals", { title, brief });
+  }
   $("#goal-title").value = $("#goal-brief").value = "";
+  $("#goal-project").value = "";
   $("#new-goal-form").hidden = true;
   selectGoal(g.id);
 };
@@ -419,6 +442,12 @@ async function loadGoalDetail(id) {
   renderRuns(d.runs);
   renderTimeline(d.decisions);
   renderLivePanel(d);
+  if (V2_STATES.has(g.status)) {
+    const v2 = await api.get(`/api/v2/goals/${id}`);
+    renderV2(v2);
+  } else {
+    $("#v2-panel").hidden = true;
+  }
 
   // 如果有待处理的用户操作请求，弹窗显示
   if (d.pending_user_actions && d.pending_user_actions.length) {
@@ -430,6 +459,80 @@ async function loadGoalDetail(id) {
     });
   }
 }
+
+function renderV2(d) {
+  $("#v2-panel").hidden = false;
+  const g = d.goal;
+  const b = d.budget || {};
+  $("#v2-budget").textContent =
+    `预算：${b.calls || 0}/${g.max_calls || "∞"} 次调用，` +
+    `${(b.tokens || 0).toLocaleString()}/${(g.max_tokens || 0).toLocaleString()} Token，` +
+    `并行上限 ${g.max_parallel || 1}`;
+  $("#v2-plan-editor").hidden = g.status !== "planning";
+
+  const approvals = $("#v2-approvals");
+  approvals.innerHTML = "<h4>审批</h4>";
+  for (const approval of d.approvals || []) {
+    const item = document.createElement("div");
+    item.className = "approval-item";
+    item.innerHTML = `<span>${escapeHtml(approval.kind)} · ${escapeHtml(approval.status)}</span>`;
+    if (approval.status === "pending") {
+      const yes = document.createElement("button");
+      yes.textContent = "批准";
+      yes.onclick = async () => {
+        await api.send("POST", `/api/v2/goals/${g.id}/approvals/${approval.id}`,
+          { approved: true, response: "Web UI approved" });
+        loadGoalDetail(g.id);
+      };
+      const no = document.createElement("button");
+      no.className = "danger";
+      no.textContent = "拒绝";
+      no.onclick = async () => {
+        await api.send("POST", `/api/v2/goals/${g.id}/approvals/${approval.id}`,
+          { approved: false, response: "Web UI rejected" });
+        loadGoalDetail(g.id);
+      };
+      item.append(yes, no);
+    }
+    approvals.appendChild(item);
+  }
+
+  const verifications = $("#v2-verifications");
+  verifications.innerHTML = "<h4>验收证据</h4>";
+  for (const verification of d.verifications || []) {
+    const item = document.createElement("div");
+    item.className = "verification-item";
+    item.textContent = `${verification.criterion_type}: ${verification.status}` +
+      (verification.exit_code === null ? "" : ` (exit ${verification.exit_code})`);
+    verifications.appendChild(item);
+  }
+  $("#btn-v2-implemented").disabled = g.status !== "executing";
+  $("#btn-v2-verify").disabled = g.status !== "implemented";
+  $("#btn-v2-accept").disabled = g.status !== "awaiting_acceptance";
+}
+
+$("#btn-v2-submit-plan").onclick = async () => {
+  try {
+    const body = JSON.parse($("#v2-plan-json").value);
+    await api.send("POST", `/api/v2/goals/${currentGoalId}/plan`, body);
+    loadGoalDetail(currentGoalId);
+  } catch (e) {
+    if (e instanceof SyntaxError) alert("计划 JSON 格式错误");
+  }
+};
+
+$("#btn-v2-implemented").onclick = async () => {
+  await api.send("POST", `/api/v2/goals/${currentGoalId}/implemented`);
+  loadGoalDetail(currentGoalId);
+};
+$("#btn-v2-verify").onclick = async () => {
+  await api.send("POST", `/api/v2/goals/${currentGoalId}/verify`);
+  loadGoalDetail(currentGoalId);
+};
+$("#btn-v2-accept").onclick = async () => {
+  await api.send("POST", `/api/v2/goals/${currentGoalId}/accept`);
+  loadGoalDetail(currentGoalId);
+};
 
 function renderRuns(runs) {
   const runsEl = $("#gd-runs");

@@ -69,6 +69,11 @@ class StructuredGoalIn(BaseModel):
     mode: str = "cautious"
     cost_profile: str = "balanced"
     workspace_mode: str = "auto"
+    max_calls: int | None = None
+    max_tokens: int | None = None
+    max_minutes: int | None = None
+    max_parallel: int | None = None
+    max_attempts: int | None = None
 
 
 class StructuredPlanIn(BaseModel):
@@ -88,8 +93,18 @@ def build_router(orch: Orchestrator) -> APIRouter:
 
     def _public(agent: dict) -> dict:
         """脱敏：不下发 api_key 及 env 中疑似密钥的明文，只给掩码提示。"""
+        from ..agents import adapter
         from ..agents.discovery import mask_key
         a = dict(agent)
+        probe = adapter.get_adapter(a).probe(a)
+        a["capabilities"] = {
+            "kind": probe.kind,
+            "available": probe.available,
+            "controlled_mcp": probe.controlled_mcp,
+            "mcp_isolation": (
+                "task_gateway" if probe.controlled_mcp else "not_yet_isolated"),
+            "detail": probe.detail,
+        }
         a["has_key"] = bool(a.get("api_key"))
         a["key_hint"] = mask_key(a.get("api_key") or "")
         a["api_key"] = ""
@@ -415,6 +430,7 @@ def build_router(orch: Orchestrator) -> APIRouter:
     @router.post("/v2/goals")
     async def create_structured_goal(body: StructuredGoalIn):
         from ..engine import lifecycle
+        from ..engine import budget
         from ..engine.workspace import (
             capture_git_baseline, create_task_worktree)
         import time
@@ -425,6 +441,17 @@ def build_router(orch: Orchestrator) -> APIRouter:
             raise HTTPException(400, "invalid cost_profile")
 
         goal_id = store.new_id("goal")
+        limits = budget.defaults(body.cost_profile)
+        for field in (
+                "max_calls", "max_tokens", "max_minutes",
+                "max_parallel", "max_attempts"):
+            value = getattr(body, field)
+            if value is not None:
+                if value <= 0:
+                    raise HTTPException(400, f"{field} must be positive")
+                limits[field] = value
+        limits["max_parallel"] = min(
+            limits["max_parallel"], budget.HARD_MAX_PARALLEL)
         project_id = ""
         source_workspace = ""
         workspace_mode = "isolated"
@@ -472,6 +499,7 @@ def build_router(orch: Orchestrator) -> APIRouter:
             "workspace_mode": workspace_mode,
             "source_workspace": source_workspace,
             "baseline": json.dumps(baseline_data, ensure_ascii=False),
+            **limits,
         }
         store.insert("goals", row)
         lifecycle.transition(goal_id, "planning")
@@ -563,6 +591,7 @@ def _baseline_dict(baseline) -> dict:
 
 
 def _structured_goal_detail(goal_id: str) -> dict:
+    from ..engine.budget import snapshot
     goal = store.get("goals", "id", goal_id)
     goal["baseline"] = json.loads(goal.get("baseline") or "{}")
     return {
@@ -570,4 +599,5 @@ def _structured_goal_detail(goal_id: str) -> dict:
         "plan": store.plan_detail(goal_id),
         "approvals": store.approvals_of_goal(goal_id),
         "verifications": store.verifications_of_goal(goal_id),
+        "budget": snapshot(goal_id).__dict__,
     }

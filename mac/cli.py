@@ -1,0 +1,111 @@
+"""Reliable command-line client for MAC's structured workflow."""
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+import sys
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
+
+
+def request(base_url: str, method: str, path: str, body=None):
+    data = None
+    headers = {}
+    if body is not None:
+        data = json.dumps(body, ensure_ascii=False).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    req = Request(base_url.rstrip("/") + path, data=data, headers=headers,
+                  method=method)
+    try:
+        with urlopen(req, timeout=300) as response:
+            return json.loads(response.read().decode("utf-8"))
+    except HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"MAC API {exc.code}: {detail}") from exc
+    except URLError as exc:
+        raise RuntimeError(
+            f"无法连接 MAC（{base_url}）。请先运行 bin\\mac.bat。") from exc
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="macctl", description="MAC 结构化任务命令行")
+    parser.add_argument("--url", default="http://127.0.0.1:8420")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    create = sub.add_parser("create", help="创建结构化任务")
+    create.add_argument("title")
+    create.add_argument("--brief", default="")
+    create.add_argument("--project", default="")
+    create.add_argument(
+        "--mode", choices=("automatic", "cautious", "manual"),
+        default="cautious")
+    create.add_argument(
+        "--cost", choices=("quality", "balanced", "cost"),
+        default="balanced")
+    create.add_argument(
+        "--workspace-mode", choices=("auto", "worktree", "direct"),
+        default="auto")
+
+    status = sub.add_parser("status", help="查看任务状态")
+    status.add_argument("goal_id")
+
+    plan = sub.add_parser("plan", help="从 JSON 文件提交计划")
+    plan.add_argument("goal_id")
+    plan.add_argument("file", type=Path)
+
+    approve = sub.add_parser("approve", help="批准或拒绝审批")
+    approve.add_argument("goal_id")
+    approve.add_argument("approval_id")
+    approve.add_argument("--reject", action="store_true")
+    approve.add_argument("--response", default="")
+
+    for name in ("implemented", "verify", "accept"):
+        command = sub.add_parser(name)
+        command.add_argument("goal_id")
+
+    sub.add_parser("agents", help="列出 Agent 及任务 MCP 隔离状态")
+    return parser
+
+
+def execute(args):
+    if args.command == "create":
+        return request(args.url, "POST", "/api/v2/goals", {
+            "title": args.title, "brief": args.brief,
+            "project_path": args.project, "mode": args.mode,
+            "cost_profile": args.cost, "workspace_mode": args.workspace_mode,
+        })
+    if args.command == "status":
+        return request(args.url, "GET", f"/api/v2/goals/{args.goal_id}")
+    if args.command == "plan":
+        plan = json.loads(args.file.read_text(encoding="utf-8"))
+        return request(args.url, "POST", f"/api/v2/goals/{args.goal_id}/plan",
+                       plan)
+    if args.command == "approve":
+        return request(
+            args.url, "POST",
+            f"/api/v2/goals/{args.goal_id}/approvals/{args.approval_id}",
+            {"approved": not args.reject, "response": args.response})
+    if args.command in ("implemented", "verify", "accept"):
+        return request(
+            args.url, "POST",
+            f"/api/v2/goals/{args.goal_id}/{args.command}", {})
+    if args.command == "agents":
+        return request(args.url, "GET", "/api/agents")
+    raise AssertionError(args.command)
+
+
+def main(argv=None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        result = execute(args)
+    except (RuntimeError, OSError, ValueError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
