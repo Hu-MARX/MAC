@@ -1,5 +1,6 @@
 import asyncio
 import sys
+import time
 from pathlib import Path
 
 import httpx
@@ -112,3 +113,27 @@ def test_task_scoped_mcp_gateway(app, monkeypatch):
             })
             assert denied.status_code == 403
     asyncio.run(main())
+
+
+def test_restart_marks_interrupted_runs_and_releases_locks():
+    from mac.engine import store
+    from mac.main import create_app
+
+    store.insert("goals", {
+        "id": "goal_restart", "title": "restart", "brief": "",
+        "status": "running", "workspace": "/tmp/restart",
+        "tick_count": 0, "summary": "", "created_at": time.time(),
+    })
+    store.insert("runs", {
+        "id": "run_restart", "goal_id": "goal_restart",
+        "role": "executor", "agent_id": "codex", "title": "run",
+        "prompt": "", "status": "running", "created_at": time.time(),
+        "parent_run_id": None,
+    })
+    assert store.acquire_resource_lock(
+        "unreal-editor:write", "goal_restart", "run_restart")
+    create_app()
+    assert store.get("runs", "id", "run_restart")["status"] == "failed"
+    assert not store.query(
+        "SELECT * FROM resource_locks WHERE holder_run_id = ?",
+        ("run_restart",))
