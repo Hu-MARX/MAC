@@ -1,5 +1,14 @@
 [
   {
+    "id": "codex",
+    "name": "Codex",
+    "cli": "codex",
+    "args": ["exec", "--ephemeral", "--ignore-user-config", "--json", "--sandbox", "workspace-write", "-"],
+    "env": {},
+    "format": "codex",
+    "notes": "使用 Codex CLI 自身登录态；忽略个人全局配置，任务提示词经 stdin 输入"
+  },
+  {
     "id": "kimi",
     "name": "Kimi Code",
     "cli": "kimi",

@@ -53,6 +53,13 @@ class McpActionIn(BaseModel):
     params: dict = {}
 
 
+class McpGatewayCallIn(BaseModel):
+    token: str
+    server_name: str
+    tool_name: str
+    arguments: dict = {}
+
+
 def build_router(orch: Orchestrator) -> APIRouter:
     router = APIRouter(prefix="/api")
 
@@ -318,6 +325,45 @@ def build_router(orch: Orchestrator) -> APIRouter:
     @router.post("/mcp/action")
     async def mcp_action(body: McpActionIn):
         return await orch.mcp_action(body.goal_id, body.action, body.params)
+
+    @router.post("/mcp/gateway/call")
+    async def mcp_gateway_call(body: McpGatewayCallIn):
+        """Task-scoped MCP entry point; never trusts the agent's access claim."""
+        from ..engine.mcp_policy import McpPolicy, UNREAL_SERVER
+        from ..engine import unreal_bridge
+
+        if body.server_name != UNREAL_SERVER:
+            raise HTTPException(400, "当前网关仅支持 unrealMCP")
+        read_tools = {
+            "__list_tools__", "get_actors_in_level", "find_actors_by_name",
+            "get_actor_properties", "find_blueprint_nodes",
+            "list_blueprint_graphs", "get_blueprint_graph",
+            "get_blueprint_variables", "get_blueprint_details",
+            "get_widget_tree",
+        }
+        access = "read" if body.tool_name in read_tools else "write"
+        policy = McpPolicy()
+        try:
+            auth = policy.authorize(
+                body.token, body.server_name, body.tool_name,
+                access, body.arguments)
+        except PermissionError as exc:
+            raise HTTPException(403, str(exc)) from exc
+        try:
+            if body.tool_name == "__list_tools__":
+                tools = await unreal_bridge.list_tools()
+                allowed = set(auth.grant["scope"].get("allowed_tools") or [])
+                if allowed:
+                    tools = [tool for tool in tools if tool["name"] in allowed]
+                result = {"tools": tools}
+            else:
+                result = await unreal_bridge.call_tool(
+                    body.tool_name, body.arguments)
+        except Exception as exc:
+            policy.complete(auth, "failed", str(exc))
+            raise HTTPException(502, f"Unreal MCP 调用失败：{exc}") from exc
+        policy.complete(auth, "succeeded")
+        return result
 
     # ---------- runs ----------
 

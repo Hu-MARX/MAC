@@ -21,10 +21,8 @@ def create_app() -> FastAPI:
     config.ensure_dirs()
     store.init_db()
     registry.sync_presets()
-    # 注册 mac-orchestrator MCP server 到本机各 CLI（可用 MAC_DISABLE_MCP_SETUP=1 关闭）
-    from .agents import mcp_setup
-    for line in mcp_setup.ensure_registered():
-        print(f"[mcp-setup] {line}")
+    # Do not mutate personal CLI MCP configuration on startup. Task-scoped
+    # gateways are attached by the dispatcher after explicit authorization.
     roles = store.get_roles()
     for role, agent_id in DEFAULT_ROLE_MAP.items():
         if role not in roles and registry.get_agent(agent_id):
@@ -37,6 +35,7 @@ def create_app() -> FastAPI:
     # 服务重启恢复：把中断的 run 标记为失败，运行中的 goal 重新触发 tick
     import time as _time
     for r in store.query("SELECT id FROM runs WHERE status IN ('running','stalled','queued')"):
+        store.release_locks_for_run(r["id"])
         store.update("runs", "id", r["id"], {
             "status": "failed", "ended_at": _time.time(),
             "result": "（服务重启，任务中断）",

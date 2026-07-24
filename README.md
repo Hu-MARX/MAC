@@ -25,17 +25,20 @@ run.bat          # Windows 双击 / 或 .venv\Scripts\python.exe -m mac.main
 2. **目标看板**页：输入目标（标题可留空，主 agent 自动总结），创建后主 agent 自动开工——制定 plan.md、派任务、审查、驳回、修正，全过程实时可见（右侧实时日志 + 心跳计时 + token 统计）。
 3. 可随时**中断/暂停/恢复/终止/介入**（介入消息会进入主 agent 的下一次决策上下文）。
 
-## 主 agent 的两种协议模式
+## Agent 协议与 MCP
 
-- **MCP 模式（默认，三家 CLI 自动启用）**：主 agent 通过真实的 MCP 工具调用（dispatch / followup / stop_run / update_plan / note / finish / list_runs）做决策。首次启动时 MAC 自动把 `mac-orchestrator` 注册进本机 kimi/hermes/opencode 的 MCP 配置（写前自动备份为 `*.mac-bak`；设 `MAC_DISABLE_MCP_SETUP=1` 可完全关闭自动注册，卸载 = 从备份恢复或删除该条目）。
-- **JSON 模式（兜底）**：主 agent 输出 JSON 动作块，MAC 解析执行。自定义 CLI 或 MCP 不可用时自动降级到此模式，功能等价。
+- **JSON 编排模式（当前默认）**：主 agent 输出结构化动作，MAC 校验并执行。该模式不依赖、也不会修改 Agent 的个人全局 MCP 配置。
+- **任务级 MCP 网关（第一阶段）**：被授权的 Run 通过 `mac-task-gateway` 间接访问 Unreal MCP。MAC 在服务端检查令牌、读写权限、工具白名单、资源路径和 UE 单写锁，并记录审计日志。
+- `mac-orchestrator` 旧版全局注册模块暂时保留用于兼容，但应用启动时不再自动调用。
 
 ## 架构
 
 - `mac/engine/orchestrator.py` — tick 驱动的编排：事件（run 完成/卡住/用户介入）→ 组装快照 → 调用主 agent → 执行动作
 - `mac/engine/dispatcher.py` — 子进程调度：spawn / 日志流 / 心跳 / 失败处理（默认不因沉默判定卡死，可用 STALL_SECONDS 开启）
 - `mac/mcp_server.py` — MCP 模式的 stdio 桥（工具调用 → 后端 HTTP）
-- `mac/agents/` — agent profile 注册表、CLI 适配（模型/供应商/密钥按 CLI 类型翻译）、模型目录发现、MCP 自动注册
+- `mac/task_gateway.py` — 提供给 Agent 的任务级受控 MCP 网关
+- `mac/engine/mcp_policy.py` — MCP 授权、审计、资源范围和 UE 单写锁
+- `mac/agents/` — Codex/Kimi/Hermes/OpenCode profile、统一 CLI 适配与模型目录发现
 - `mac/api/` — REST + WebSocket
 - `mac/ui/` — 无构建步骤的原生 SPA（紫黑主题）
 - `data/workspaces/<goal_id>/` — 每个目标的 plan.md、日志、产出文件（**不随仓库分发**）
@@ -48,4 +51,12 @@ run.bat          # Windows 双击 / 或 .venv\Scripts\python.exe -m mac.main
 
 ## 安全说明
 
-执行/审查 agent 以 `--yolo` / 自动批准模式运行，工作目录被限制在 `data/workspaces/<goal_id>/` 内，但 CLI agent 理论上仍可越权操作，请自行评估风险。API Key 仅保存在本地 `data/mac.db`（已在 .gitignore 排除），接口层只下发掩码。
+应用启动时不会自动修改 Codex、Kimi、Hermes 或 OpenCode 的个人 MCP 配置。Unreal MCP 写操作必须持有任务级写授权和全局 UE 单写锁；工具和资源路径可按 Run 限制。
+
+现有 CLI 自动批准参数和 API Key 本地存储仍属于过渡实现，尚不能视为完整安全隔离。请勿在未审查策略的情况下用于生产环境或高权限外部系统。
+
+配置 Unreal MCP 桥接：
+
+```powershell
+$env:MAC_UNREAL_MCP_DIR = "F:\UE5Projects\unreal-mcp\Python"
+```

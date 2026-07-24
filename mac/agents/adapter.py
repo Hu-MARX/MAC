@@ -1,6 +1,9 @@
 """CLI agent adapter: argv templating and output cleanup."""
+from dataclasses import dataclass
+import json
 import re
 import shutil
+import sys
 
 ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[a-zA-Z]|\x1b\].*?\x07|\r")
 
@@ -12,9 +15,9 @@ def strip_ansi(text: str) -> str:
 # ---------- CLI 类型识别与结构化配置翻译 ----------
 
 def detect_kind(cli: str) -> str:
-    """从 CLI 命令名推断 agent 类型：kimi / hermes / opencode / custom。"""
+    """从 CLI 命令名推断受支持的 agent 类型。"""
     name = cli.replace("\\", "/").rsplit("/", 1)[-1].lower()
-    for kind in ("kimi", "hermes", "opencode"):
+    for kind in ("codex", "kimi", "hermes", "opencode"):
         if name.startswith(kind):
             return kind
     return "custom"
@@ -35,32 +38,42 @@ _OPENCODE_KEY_ENV = {
 }
 
 
-def opencode_credential(provider_id: str) -> dict:
+def opencode_credential(provider_id: str, home=None) -> dict:
     """读取 opencode 本地已保存的凭证（auth.json）和端点（opencode.json）。
 
     返回 {"key": str, "base_url": str}，找不到则为空字符串。
     """
     import json as _j
     import os as _os
+    from pathlib import Path as _P
     key, base_url = "", ""
     norm = provider_id.lower().replace(" ", "-")
-    auth_path = _os.path.expanduser(r"~\.local\share\opencode\auth.json")
+    home_path = _P(home) if home is not None else _P.home()
+    auth_path = home_path / ".local" / "share" / "opencode" / "auth.json"
     try:
         with open(auth_path, encoding="utf-8") as f:
             auth = _j.load(f)
         for pid, cred in auth.items():
             if isinstance(cred, dict) and pid.lower().replace(" ", "-") == norm:
                 key = cred.get("key") or cred.get("apiKey") or ""
+                base_url = (
+                    cred.get("base_url") or cred.get("baseURL") or
+                    cred.get("url") or "")
     except (OSError, ValueError):
         pass
-    for cfg_path in (r"~\.config\opencode\opencode.json",
-                     r"~\.local\share\opencode\opencode.json"):
+    for cfg_path in (
+        home_path / ".config" / "opencode" / "opencode.json",
+        home_path / ".local" / "share" / "opencode" / "opencode.json",
+    ):
         try:
-            with open(_os.path.expanduser(cfg_path), encoding="utf-8") as f:
+            with open(cfg_path, encoding="utf-8") as f:
                 cfg = _j.load(f)
             prov = (cfg.get("provider") or {}).get(norm)
             if prov:
-                base_url = (prov.get("options") or {}).get("baseURL", "")
+                opts = prov.get("options") or {}
+                base_url = (
+                    opts.get("baseURL") or opts.get("base_url") or
+                    prov.get("baseURL") or prov.get("base_url") or base_url)
                 break
         except (OSError, ValueError):
             continue
@@ -81,7 +94,22 @@ def apply_structured_config(agent: dict, argv: list[str], env: dict) -> list[str
     base_url = (agent.get("base_url") or "").strip()
     effort = (agent.get("effort") or "").strip()
 
-    if kind == "kimi":
+    if kind == "codex":
+        options = []
+        if model:
+            options += ["-m", model]
+        if effort:
+            options += ["-c", f'model_reasoning_effort="{effort}"']
+        if env.get("MAC_RUN_MCP_TOKEN"):
+            python = json.dumps(sys.executable)
+            args = json.dumps(["-m", "mac.task_gateway"])
+            options += [
+                "-c", f"mcp_servers.mac-task-gateway.command={python}",
+                "-c", f"mcp_servers.mac-task-gateway.args={args}",
+            ]
+        insert_at = len(argv) - 1 if argv and argv[-1] == "-" else len(argv)
+        argv[insert_at:insert_at] = options
+    elif kind == "kimi":
         if model and api_key:
             # 自带 Key 的自定义端点：KIMI_MODEL_* 合成临时 provider
             env["KIMI_MODEL_NAME"] = model
@@ -184,6 +212,8 @@ def parse_run_output(agent: dict, log_text: str, usage_path: str = ""):
         return _parse_hermes(log_text, usage_path)
     if fmt == "opencode":
         return _parse_opencode(log_text)
+    if fmt == "codex":
+        return _parse_codex(log_text)
     return cap_text(log_text), estimate_usage(log_text)
 
 
@@ -230,3 +260,129 @@ def _parse_opencode(log_text: str):
         return result, {"input": tin, "output": tout, "total": ttot,
                         "estimated": False, "model": "", "cost": cost}
     return result, estimate_usage(log_text)
+
+
+def _parse_codex(log_text: str):
+    messages, tin, tout = [], 0, 0
+    for line in log_text.splitlines():
+        try:
+            event = _json.loads(line)
+        except ValueError:
+            continue
+        item = event.get("item") or {}
+        if (event.get("type") == "item.completed"
+                and item.get("type") == "agent_message"
+                and item.get("text")):
+            messages.append(item["text"])
+        usage = event.get("usage") or {}
+        tin += usage.get("input_tokens", 0)
+        tout += usage.get("output_tokens", 0)
+    result = cap_text("\n".join(messages)) if messages else cap_text(log_text)
+    total = tin + tout
+    if total:
+        return result, {
+            "input": tin, "output": tout, "total": total,
+            "estimated": False, "model": "", "cost": None,
+        }
+    return result, estimate_usage(log_text)
+
+
+# ---------- unified adapter interface ----------
+
+@dataclass(frozen=True)
+class ProbeResult:
+    kind: str
+    available: bool
+    executable: str
+    controlled_mcp: bool
+    detail: str = ""
+
+
+class AgentAdapter:
+    """Stable interface used by the dispatcher and future task isolation.
+
+    Existing functional helpers remain available during the migration.  This
+    interface lets each CLI evolve independently without spreading kind checks
+    across the orchestrator.
+    """
+
+    kind = "custom"
+    controlled_mcp = False
+
+    def probe(self, agent: dict) -> ProbeResult:
+        executable = shutil.which(agent["cli"]) or ""
+        return ProbeResult(
+            kind=self.kind,
+            available=bool(executable),
+            executable=executable,
+            controlled_mcp=self.controlled_mcp,
+            detail="" if executable else f"CLI 不在 PATH 中：{agent['cli']}",
+        )
+
+    def validate_config(self, agent: dict) -> list[str]:
+        errors = []
+        if not agent.get("cli"):
+            errors.append("缺少 CLI 命令")
+        if not isinstance(agent.get("args", []), list):
+            errors.append("args 必须是数组")
+        return errors
+
+    def build_command(self, agent: dict, prompt: str, workspace: str,
+                      usage_path: str, env: dict) -> list[str]:
+        return build_argv(agent, prompt, workspace, usage_path, env)
+
+    def parse_output(self, agent: dict, log_text: str,
+                     usage_path: str = ""):
+        return parse_run_output(agent, log_text, usage_path)
+
+    def classify_error(self, exit_code: int | None, output: str) -> str:
+        text = output.lower()
+        if any(x in text for x in ("rate limit", "too many requests", "429")):
+            return "rate_limited"
+        if any(x in text for x in ("quota", "insufficient credit", "额度")):
+            return "quota_exhausted"
+        if any(x in text for x in ("unauthorized", "invalid api key", "401")):
+            return "authentication"
+        if any(x in text for x in ("model not found", "model unavailable")):
+            return "model_unavailable"
+        if exit_code is None:
+            return "launch_failed"
+        return "agent_failed"
+
+
+class CodexAdapter(AgentAdapter):
+    kind = "codex"
+    controlled_mcp = True
+
+
+class KimiAdapter(AgentAdapter):
+    kind = "kimi"
+    controlled_mcp = False
+
+
+class HermesAdapter(AgentAdapter):
+    kind = "hermes"
+    controlled_mcp = False
+
+
+class OpenCodeAdapter(AgentAdapter):
+    kind = "opencode"
+    controlled_mcp = False
+
+
+class GenericAdapter(AgentAdapter):
+    pass
+
+
+_ADAPTERS = {
+    "codex": CodexAdapter(),
+    "kimi": KimiAdapter(),
+    "hermes": HermesAdapter(),
+    "opencode": OpenCodeAdapter(),
+    "custom": GenericAdapter(),
+}
+
+
+def get_adapter(agent_or_cli: dict | str) -> AgentAdapter:
+    cli = agent_or_cli["cli"] if isinstance(agent_or_cli, dict) else agent_or_cli
+    return _ADAPTERS[detect_kind(cli)]

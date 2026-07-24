@@ -501,7 +501,9 @@ class Orchestrator:
         pref = agent.get("master_mode") or "auto"
         if pref in ("mcp", "json"):
             return pref
-        return "mcp" if adapter.detect_kind(agent["cli"]) in ("kimi", "hermes", "opencode") else "json"
+        # Until a per-run isolated MCP profile is attached, JSON is the only
+        # mode that cannot accidentally inherit or depend on personal MCPs.
+        return "json"
 
     async def _dispatch(self, goal: dict, role: str, title: str, prompt: str,
                         parent_run_id: str | None, agent_id: str = "") -> dict | None:

@@ -3,7 +3,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT / "data"
-DB_PATH = DATA_DIR / "mac.db"
+LEGACY_DB_PATH = DATA_DIR / "mac.db"
+# Phase-1 schema starts clean; the legacy database remains untouched until the
+# user explicitly approves deletion after backup verification.
+DB_PATH = DATA_DIR / "mac-v1.db"
 WORKSPACES = DATA_DIR / "workspaces"
 PRESETS_PATH = ROOT / "presets" / "agents.json"
 UI_DIR = Path(__file__).resolve().parent / "ui"

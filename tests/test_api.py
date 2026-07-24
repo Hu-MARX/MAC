@@ -72,3 +72,43 @@ def test_api_flow(app):
             # 控制接口对已完成目标安全调用
             assert (await client.post(f"/api/goals/{goal_id}/stop")).status_code == 200
     asyncio.run(asyncio.wait_for(main(), timeout=60))
+
+
+def test_task_scoped_mcp_gateway(app, monkeypatch):
+    from mac.engine import unreal_bridge
+    from mac.engine.mcp_policy import McpPolicy, UNREAL_SERVER
+
+    async def fake_list_tools():
+        return [
+            {"name": "get_actors_in_level", "description": "", "inputSchema": {}},
+            {"name": "spawn_actor", "description": "", "inputSchema": {}},
+        ]
+
+    async def fake_call_tool(name, arguments):
+        return {"name": name, "arguments": arguments}
+
+    monkeypatch.setattr(unreal_bridge, "list_tools", fake_list_tools)
+    monkeypatch.setattr(unreal_bridge, "call_tool", fake_call_tool)
+
+    async def main():
+        policy = McpPolicy()
+        _, token = policy.issue_grant(
+            "goal_gateway", "run_gateway", UNREAL_SERVER, "read",
+            {"allowed_tools": ["__list_tools__", "get_actors_in_level"]})
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+                transport=transport, base_url="http://test") as client:
+            listed = await client.post("/api/mcp/gateway/call", json={
+                "token": token, "server_name": UNREAL_SERVER,
+                "tool_name": "__list_tools__", "arguments": {},
+            })
+            assert listed.status_code == 200
+            assert [t["name"] for t in listed.json()["tools"]] == [
+                "get_actors_in_level"]
+
+            denied = await client.post("/api/mcp/gateway/call", json={
+                "token": token, "server_name": UNREAL_SERVER,
+                "tool_name": "spawn_actor", "arguments": {},
+            })
+            assert denied.status_code == 403
+    asyncio.run(main())

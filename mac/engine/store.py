@@ -7,7 +7,14 @@ from pathlib import Path
 
 from .. import config
 
+SCHEMA_VERSION = 1
+
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS schema_meta (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    version INTEGER NOT NULL,
+    updated_at REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS agents (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
@@ -86,6 +93,39 @@ CREATE TABLE IF NOT EXISTS user_actions (
     created_at REAL NOT NULL,
     resolved_at REAL
 );
+CREATE TABLE IF NOT EXISTS mcp_grants (
+    id TEXT PRIMARY KEY,
+    goal_id TEXT NOT NULL,
+    run_id TEXT NOT NULL DEFAULT '',
+    server_name TEXT NOT NULL,
+    access TEXT NOT NULL CHECK (access IN ('read', 'write')),
+    status TEXT NOT NULL DEFAULT 'active',
+    scope TEXT NOT NULL DEFAULT '{}',
+    token_hash TEXT NOT NULL,
+    created_at REAL NOT NULL,
+    revoked_at REAL
+);
+CREATE INDEX IF NOT EXISTS idx_mcp_grants_token
+    ON mcp_grants(token_hash, status);
+CREATE TABLE IF NOT EXISTS mcp_audit (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    grant_id TEXT NOT NULL,
+    goal_id TEXT NOT NULL,
+    run_id TEXT NOT NULL DEFAULT '',
+    server_name TEXT NOT NULL,
+    tool_name TEXT NOT NULL,
+    access TEXT NOT NULL,
+    arguments TEXT NOT NULL DEFAULT '{}',
+    outcome TEXT NOT NULL,
+    detail TEXT NOT NULL DEFAULT '',
+    created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS resource_locks (
+    name TEXT PRIMARY KEY,
+    holder_run_id TEXT NOT NULL,
+    goal_id TEXT NOT NULL,
+    acquired_at REAL NOT NULL
+);
 """
 
 
@@ -104,7 +144,7 @@ def init_db() -> None:
 
 
 def _migrate(conn: sqlite3.Connection) -> None:
-    """Add columns introduced after the initial schema."""
+    """Apply additive migrations and record the resulting schema version."""
     def cols(table: str) -> set:
         return {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
 
@@ -128,6 +168,18 @@ def _migrate(conn: sqlite3.Connection) -> None:
     ):
         if col not in runs_cols:
             conn.execute(ddl)
+
+    conn.execute(
+        "INSERT INTO schema_meta (id, version, updated_at) VALUES (1, ?, ?) "
+        "ON CONFLICT(id) DO UPDATE SET version = excluded.version, "
+        "updated_at = excluded.updated_at",
+        (SCHEMA_VERSION, time.time()),
+    )
+
+
+def schema_version() -> int:
+    rows = query("SELECT version FROM schema_meta WHERE id = 1")
+    return int(rows[0]["version"]) if rows else 0
 
 
 def new_id(prefix: str) -> str:
@@ -264,3 +316,86 @@ def resolve_user_action(ua_id: str, response: str) -> None:
         conn.execute(
             "UPDATE user_actions SET status = 'done', response = ?, resolved_at = ? WHERE id = ?",
             (response, time.time(), ua_id))
+
+
+# ---------- task-scoped MCP grants and locks ----------
+
+def create_mcp_grant(goal_id: str, run_id: str, server_name: str,
+                     access: str, scope: dict, token_hash: str) -> dict:
+    if access not in ("read", "write"):
+        raise ValueError("MCP access must be 'read' or 'write'")
+    row = {
+        "id": new_id("grant"), "goal_id": goal_id, "run_id": run_id,
+        "server_name": server_name, "access": access, "status": "active",
+        "scope": json.dumps(scope, ensure_ascii=False),
+        "token_hash": token_hash, "created_at": time.time(),
+        "revoked_at": None,
+    }
+    insert("mcp_grants", row)
+    return row
+
+
+def active_mcp_grant(token_hash: str, server_name: str) -> dict | None:
+    rows = query(
+        "SELECT * FROM mcp_grants WHERE token_hash = ? AND server_name = ? "
+        "AND status = 'active' ORDER BY created_at DESC LIMIT 1",
+        (token_hash, server_name),
+    )
+    if not rows:
+        return None
+    row = rows[0]
+    row["scope"] = json.loads(row.get("scope") or "{}")
+    return row
+
+
+def revoke_mcp_grant(grant_id: str) -> None:
+    update("mcp_grants", "id", grant_id, {
+        "status": "revoked", "revoked_at": time.time(),
+    })
+
+
+def add_mcp_audit(grant: dict, tool_name: str, access: str,
+                  arguments: dict, outcome: str, detail: str = "") -> None:
+    insert("mcp_audit", {
+        "grant_id": grant["id"], "goal_id": grant["goal_id"],
+        "run_id": grant.get("run_id") or "",
+        "server_name": grant["server_name"], "tool_name": tool_name,
+        "access": access,
+        "arguments": json.dumps(arguments, ensure_ascii=False),
+        "outcome": outcome, "detail": detail[:2000],
+        "created_at": time.time(),
+    })
+
+
+def acquire_resource_lock(name: str, goal_id: str, run_id: str) -> bool:
+    """Acquire a named single-writer lock without stealing it."""
+    with _conn() as conn:
+        try:
+            conn.execute(
+                "INSERT INTO resource_locks "
+                "(name, holder_run_id, goal_id, acquired_at) VALUES (?, ?, ?, ?)",
+                (name, run_id, goal_id, time.time()),
+            )
+            return True
+        except sqlite3.IntegrityError:
+            row = conn.execute(
+                "SELECT holder_run_id FROM resource_locks WHERE name = ?",
+                (name,),
+            ).fetchone()
+            return bool(row and row["holder_run_id"] == run_id)
+
+
+def release_resource_lock(name: str, run_id: str) -> bool:
+    with _conn() as conn:
+        cur = conn.execute(
+            "DELETE FROM resource_locks WHERE name = ? AND holder_run_id = ?",
+            (name, run_id),
+        )
+        return cur.rowcount > 0
+
+
+def release_locks_for_run(run_id: str) -> int:
+    with _conn() as conn:
+        cur = conn.execute(
+            "DELETE FROM resource_locks WHERE holder_run_id = ?", (run_id,))
+        return cur.rowcount

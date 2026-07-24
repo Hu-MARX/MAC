@@ -2,6 +2,7 @@ import time
 
 from mac.agents import registry
 from mac.engine import store
+from mac.engine.mcp_policy import McpPolicy, UNREAL_SERVER, UNREAL_WRITE_LOCK
 
 
 def test_agent_crud_and_roles():
@@ -49,4 +50,75 @@ def test_goal_run_decision_roundtrip():
 def test_presets_seed():
     registry.seed_presets()
     ids = {a["id"] for a in store.list_agents()}
-    assert {"kimi", "hermes", "opencode"} <= ids
+    assert {"codex", "kimi", "hermes", "opencode"} <= ids
+
+
+def test_schema_version_and_task_scoped_mcp_grants():
+    assert store.schema_version() == store.SCHEMA_VERSION
+    policy = McpPolicy()
+    grant, token = policy.issue_grant(
+        "g1", "r1", UNREAL_SERVER, "write",
+        {"allowed_tools": ["spawn_actor"]})
+
+    auth = policy.authorize(
+        token, UNREAL_SERVER, "spawn_actor", "write", {"name": "Cube"})
+    assert auth.grant["id"] == grant["id"]
+    assert auth.lock_acquired is True
+    policy.complete(auth, "succeeded")
+    assert not store.query(
+        "SELECT * FROM resource_locks WHERE name = ?", (UNREAL_WRITE_LOCK,))
+    assert len(store.query("SELECT * FROM mcp_audit")) == 2
+
+    policy.revoke(grant["id"])
+    try:
+        policy.authorize(
+            token, UNREAL_SERVER, "spawn_actor", "write", {})
+    except PermissionError:
+        pass
+    else:
+        raise AssertionError("revoked grant must be rejected")
+
+
+def test_unreal_single_writer_and_read_only_enforcement():
+    policy = McpPolicy()
+    _, first = policy.issue_grant("g1", "r1", UNREAL_SERVER, "write")
+    _, second = policy.issue_grant("g1", "r2", UNREAL_SERVER, "write")
+    _, reader = policy.issue_grant("g1", "r3", UNREAL_SERVER, "read")
+
+    held = policy.authorize(first, UNREAL_SERVER, "spawn_actor", "write", {})
+    try:
+        policy.authorize(second, UNREAL_SERVER, "delete_actor", "write", {})
+    except PermissionError as exc:
+        assert "写入" in str(exc)
+    else:
+        raise AssertionError("second Unreal writer must be rejected")
+
+    try:
+        policy.authorize(reader, UNREAL_SERVER, "spawn_actor", "write", {})
+    except PermissionError as exc:
+        assert "只读" in str(exc)
+    else:
+        raise AssertionError("read grant must not write")
+    policy.complete(held, "succeeded")
+
+
+def test_unreal_resource_scope_is_enforced():
+    policy = McpPolicy()
+    _, token = policy.issue_grant(
+        "g1", "r1", UNREAL_SERVER, "write",
+        {
+            "allowed_tools": ["create_blueprint"],
+            "allowed_resource_prefixes": ["/Game/MAC/"],
+        })
+    allowed = policy.authorize(
+        token, UNREAL_SERVER, "create_blueprint", "write",
+        {"package_path": "/Game/MAC/BP_Test"})
+    policy.complete(allowed, "succeeded")
+    try:
+        policy.authorize(
+            token, UNREAL_SERVER, "create_blueprint", "write",
+            {"package_path": "/Game/Other/BP_Test"})
+    except PermissionError as exc:
+        assert "路径" in str(exc)
+    else:
+        raise AssertionError("out-of-scope Unreal resource must be rejected")
