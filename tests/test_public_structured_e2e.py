@@ -140,6 +140,8 @@ def test_public_api_exposes_complete_orchestration_evidence(tmp_path):
                 run for run in detail["runs"] if run["role"] == "master")
             assert master_run["model_profile_id"] == "fake-master-cheap"
             assert "低成本" in master_run["selection_reason"]
+            assert master_run["max_turns"] == 4
+            assert master_run["max_output_tokens"] == 4096
             assert master_run["token_budget"] == 20_000
             executor_run = next(
                 run for run in detail["runs"] if run["role"] == "executor")
@@ -148,21 +150,36 @@ def test_public_api_exposes_complete_orchestration_evidence(tmp_path):
             assert executor_run["model_profile_id"] == "fake-code-profile"
             assert executor_run["selection_reason"] == "测试显式模型路由"
             assert executor_run["api_calls"] == 3
-            assert executor_run["tokens_total"] == 1500
+            assert executor_run["tokens_total"] == 2220
+            assert executor_run["tokens_cache_read"] == 700
+            assert executor_run["tokens_cache_write"] == 20
+            assert executor_run["tokens_reasoning"] == 30
             assert executor_run["prompt_chars"] > 0
             assert 0 < executor_run["context_chars"] <= executor_run["prompt_chars"]
-            assert executor_run["max_turns"] == 16
-            assert executor_run["token_budget"] == 50_000
+            assert executor_run["max_turns"] == 10
+            assert executor_run["max_output_tokens"] == 6144
+            assert executor_run["token_budget"] == 60_000
             assert executor_run["tool_profile"] == "executor-write"
             assert executor_run["budget_outcome"] == "within_budget"
             assert executor_run["context_meta"]["version"] == 2
             assert executor_run["context_meta"]["role"] == "executor"
             reviewer_run = next(
                 run for run in detail["runs"] if run["role"] == "reviewer")
+            assert reviewer_run["max_turns"] == 6
+            assert reviewer_run["max_output_tokens"] == 4096
             assert reviewer_run["token_budget"] == 25_000
             assert reviewer_run["context_meta"]["role"] == "reviewer"
             assert "git_diff" in reviewer_run["context_meta"]["included"]
             assert "untracked_files" in reviewer_run["context_meta"]["included"]
+            assert not (Path(detail["goal"]["workspace"]) / "logs").exists()
+            assert detail["budget"]["api_calls"] == 9
+            assert detail["budget"]["output_tokens"] == 900
+            assert detail["budget"]["cache_read_tokens"] == 2100
+            assert detail["budget"]["direct_tokens"] == 4560
+            run_log = await client.get(
+                f"/api/runs/{executor_run['id']}/log")
+            assert run_log.status_code == 200
+            assert run_log.json()["log"].strip()
             assert all(
                 item["status"] == "passed"
                 for item in detail["verifications"])

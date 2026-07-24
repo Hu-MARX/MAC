@@ -95,4 +95,6 @@ def test_executor_context_prioritizes_scope_and_verification(tmp_path):
     assert '["python", "-m", "pytest", "-q"]' in pack.prompt
     assert "Use UTF-8 source files." in pack.prompt
     assert "禁止 push、merge" in pack.prompt
+    assert "最小充分" in pack.prompt
+    assert '"changed_files"' in pack.prompt
     assert pack.meta["role"] == "executor"

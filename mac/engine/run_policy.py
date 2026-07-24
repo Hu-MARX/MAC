@@ -8,6 +8,7 @@ import json
 @dataclass(frozen=True)
 class RunPolicy:
     max_turns: int
+    max_output_tokens: int
     tool_profile: str
     context_limit: int
     token_budget: int
@@ -17,6 +18,7 @@ class RunPolicy:
             "prompt_chars": len(prompt),
             "context_chars": len(prompt),
             "max_turns": self.max_turns,
+            "max_output_tokens": self.max_output_tokens,
             "token_budget": self.token_budget,
             "tool_profile": self.tool_profile,
             "budget_outcome": "",
@@ -29,34 +31,90 @@ class RunPolicy:
         }
 
 
-def prepare_run(goal: dict, role: str, risk: str = "safe") -> RunPolicy:
-    """Return deterministic role limits; provider adapters enforce them."""
+def prepare_run(
+        goal: dict, role: str, risk: str = "safe",
+        complexity: str = "normal") -> RunPolicy:
+    """Return deterministic limits from role, cost profile and task shape."""
     cost_profile = goal.get("cost_profile") or "balanced"
+    if cost_profile not in ("cost", "balanced", "quality"):
+        cost_profile = "balanced"
+    if complexity not in ("simple", "normal", "risky", "complex"):
+        complexity = "normal"
     if role == "master":
-        turns = {"cost": 4, "balanced": 6, "quality": 8}.get(
-            cost_profile, 6)
+        turns = {"cost": 3, "balanced": 4, "quality": 6}.get(
+            cost_profile, 4)
+        if risk != "safe":
+            turns = min(8, turns + 2)
         token_budget = {
             "cost": 12_000, "balanced": 20_000, "quality": 35_000,
         }.get(cost_profile, 20_000)
-        return RunPolicy(turns, "planner", 12_000, token_budget)
+        output_limit = {
+            "cost": 3_072, "balanced": 4_096, "quality": 6_144,
+        }.get(cost_profile, 4_096)
+        return RunPolicy(
+            turns, output_limit, "planner", 12_000, token_budget)
     if role == "reviewer":
-        turns = {"cost": 6, "balanced": 10, "quality": 14}.get(
-            cost_profile, 10)
+        turns = {
+            "simple": 3, "normal": 4, "risky": 6, "complex": 6,
+        }[complexity]
+        turns += {"cost": -1, "balanced": 0, "quality": 1}.get(
+            cost_profile, 0)
         token_budget = {
-            "cost": 15_000, "balanced": 25_000, "quality": 40_000,
-        }.get(cost_profile, 25_000)
-        return RunPolicy(turns, "reviewer-read", 32_000, token_budget)
+            "cost": {
+                "simple": 10_000, "normal": 12_000,
+                "risky": 15_000, "complex": 18_000,
+            },
+            "balanced": {
+                "simple": 15_000, "normal": 20_000,
+                "risky": 25_000, "complex": 30_000,
+            },
+            "quality": {
+                "simple": 25_000, "normal": 35_000,
+                "risky": 40_000, "complex": 50_000,
+            },
+        }.get(cost_profile, {})[complexity]
+        context_limit = {
+            "simple": 20_000, "normal": 24_000,
+            "risky": 28_000, "complex": 32_000,
+        }[complexity]
+        return RunPolicy(
+            max(3, turns),
+            {"cost": 3_072, "balanced": 4_096, "quality": 6_144}.get(
+                cost_profile, 4_096),
+            "reviewer-read", context_limit, token_budget)
 
-    turns = {"cost": 8, "balanced": 10, "quality": 16}.get(
-        cost_profile, 10)
-    if risk == "important":
-        turns = max(turns, 16)
+    turns = {
+        "simple": 6, "normal": 8, "risky": 10, "complex": 12,
+    }[complexity]
+    turns += {"cost": -2, "balanced": 0, "quality": 2}.get(
+        cost_profile, 0)
+    if risk == "important" and complexity in ("simple", "normal"):
+        turns += 2
     elif risk in ("destructive", "external"):
-        turns = max(turns, 20)
+        turns = max(turns, 14)
     token_budget = {
-        "cost": 30_000, "balanced": 50_000, "quality": 80_000,
-    }.get(cost_profile, 50_000)
-    return RunPolicy(turns, "executor-write", 48_000, token_budget)
+        "cost": {
+            "simple": 15_000, "normal": 25_000,
+            "risky": 40_000, "complex": 50_000,
+        },
+        "balanced": {
+            "simple": 25_000, "normal": 40_000,
+            "risky": 60_000, "complex": 80_000,
+        },
+        "quality": {
+            "simple": 40_000, "normal": 60_000,
+            "risky": 90_000, "complex": 120_000,
+        },
+    }.get(cost_profile, {})[complexity]
+    context_limit = {
+        "simple": 24_000, "normal": 32_000,
+        "risky": 40_000, "complex": 48_000,
+    }[complexity]
+    return RunPolicy(
+        max(4, turns),
+        {"cost": 4_096, "balanced": 6_144, "quality": 8_192}.get(
+            cost_profile, 6_144),
+        "executor-write", context_limit, token_budget)
 
 
 def planning_risk(goal: dict) -> str:

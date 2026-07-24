@@ -65,9 +65,11 @@ class Dispatcher:
             })
             completion.set()
             return
-        usage_path = str(workspace / "logs" / f"{run['id']}.usage.json")
-        log_path = workspace / "logs" / f"{run['id']}.log"
-        log_path.parent.mkdir(parents=True, exist_ok=True)
+        from .run_artifacts import paths
+        artifacts = paths(run["goal_id"], run["id"])
+        usage_path = str(artifacts.usage)
+        log_path = artifacts.log
+        artifacts.directory.mkdir(parents=True, exist_ok=True)
         env = dict(os.environ)
         env.update(agent.get("env") or {})
         # Windows 控制台默认 GBK，子进程输出中文易崩；强制 UTF-8
@@ -241,12 +243,15 @@ class Dispatcher:
             "result": result,
             "tokens_input": usage["input"], "tokens_output": usage["output"],
             "tokens_total": usage["total"],
+            "tokens_cache_read": usage.get("cache_read", 0),
+            "tokens_cache_write": usage.get("cache_write", 0),
+            "tokens_reasoning": usage.get("reasoning", 0),
             "api_calls": usage.get("api_calls", 0),
             "tokens_estimated": 1 if usage["estimated"] else 0,
             "model": usage.get("model") or row.get("model", ""),
             "cost": usage.get("cost"), "failure_type": error_type,
             "budget_outcome": (
-                run_outcome(row, usage["total"])
+                run_outcome(row, usage)
                 if status == "done" else "run_failed"),
         })
         from .budget import enforce_after_run

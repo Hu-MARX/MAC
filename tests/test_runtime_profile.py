@@ -82,12 +82,14 @@ def test_hermes_profile_applies_recorded_run_limits(tmp_path, monkeypatch):
     profile = runtime_profile.prepare(
         {"cli": "hermes"},
         {"id": "run_limited", "max_turns": 10,
+         "max_output_tokens": 2048,
          "tool_profile": "reviewer-read"},
         tmp_path, env)
 
     isolated = yaml.safe_load((profile.root / "config.yaml").read_text(
         encoding="utf-8"))
     assert isolated["max_turns"] == 10
+    assert isolated["model"]["max_tokens"] == 2048
     assert isolated["memory"]["memory_enabled"] is False
     assert isolated["memory"]["user_profile_enabled"] is False
     argv = runtime_profile.augment_argv(

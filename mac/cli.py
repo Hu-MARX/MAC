@@ -50,6 +50,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     status = sub.add_parser("status", help="查看任务状态")
     status.add_argument("goal_id")
+    budget = sub.add_parser("budget", help="查看任务预算和成本明细")
+    budget.add_argument("goal_id")
 
     plan = sub.add_parser("plan", help="从 JSON 文件提交计划")
     plan.add_argument("goal_id")
@@ -63,6 +65,16 @@ def build_parser() -> argparse.ArgumentParser:
     approve.add_argument("approval_id")
     approve.add_argument("--reject", action="store_true")
     approve.add_argument("--response", default="")
+
+    request_budget = sub.add_parser(
+        "request-budget", help="申请一次性增加任务预算")
+    request_budget.add_argument("goal_id")
+    request_budget.add_argument("--max-runs", type=int)
+    request_budget.add_argument("--max-tokens", type=int)
+    request_budget.add_argument("--max-minutes", type=int)
+    request_budget.add_argument("--max-parallel", type=int)
+    request_budget.add_argument("--max-attempts", type=int)
+    request_budget.add_argument("--reason", default="")
 
     for name in ("implemented", "verify", "resume", "accept"):
         command = sub.add_parser(name)
@@ -84,6 +96,21 @@ def execute(args):
         })
     if args.command == "status":
         return request(args.url, "GET", f"/api/v2/goals/{args.goal_id}")
+    if args.command == "budget":
+        detail = request(
+            args.url, "GET", f"/api/v2/goals/{args.goal_id}")
+        goal = detail["goal"]
+        limits = {
+            key: goal[key] for key in (
+                "max_calls", "max_tokens", "max_minutes",
+                "max_parallel", "max_attempts")
+            if key in goal
+        }
+        return {
+            "goal_id": goal["id"],
+            "limits": limits,
+            "usage": detail.get("budget") or {},
+        }
     if args.command == "plan":
         plan = json.loads(args.file.read_text(encoding="utf-8"))
         return request(args.url, "POST", f"/api/v2/goals/{args.goal_id}/plan",
@@ -98,6 +125,20 @@ def execute(args):
             args.url, "POST",
             f"/api/v2/goals/{args.goal_id}/approvals/{args.approval_id}",
             {"approved": not args.reject, "response": args.response})
+    if args.command == "request-budget":
+        values = {
+            "max_calls": args.max_runs,
+            "max_tokens": args.max_tokens,
+            "max_minutes": args.max_minutes,
+            "max_parallel": args.max_parallel,
+            "max_attempts": args.max_attempts,
+        }
+        body = {key: value for key, value in values.items()
+                if value is not None}
+        body["reason"] = args.reason
+        return request(
+            args.url, "POST",
+            f"/api/v2/goals/{args.goal_id}/budget/request", body)
     if args.command in ("implemented", "verify", "resume", "accept"):
         return request(
             args.url, "POST",

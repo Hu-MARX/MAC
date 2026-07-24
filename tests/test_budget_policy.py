@@ -38,6 +38,11 @@ def test_run_token_budget_is_a_recoverable_soft_limit():
     run = {"role": "reviewer", "token_budget": 25_000}
     assert budget.run_outcome(run, 24_999) == "within_budget"
     assert budget.run_outcome(run, 25_000) == "run_soft_limit_exceeded"
+    cache_heavy = {
+        "input": 10_000, "output": 5_000, "cache_write": 0,
+        "cache_read": 80_000, "total": 95_000,
+    }
+    assert budget.run_outcome(run, cache_heavy) == "within_budget"
 
 
 def test_completed_run_over_budget_allows_local_convergence_but_blocks_next_run():

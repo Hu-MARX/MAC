@@ -311,6 +311,17 @@ button.primary { background: linear-gradient(135deg, #1a6b3c, #16a34a); }
   border-radius: 8px; background: rgba(86, 60, 135, .12);
 }
 .v2-panel textarea { width: 100%; font-family: Consolas, monospace; }
+.budget-controls {
+  margin: 10px 0; padding: 8px; border: 1px solid #3b2e59;
+  border-radius: 6px;
+}
+.budget-controls summary { cursor: pointer; color: #b9a8ea; }
+.budget-grid {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 8px; margin: 8px 0;
+}
+.budget-grid label { font-size: 11px; color: var(--muted); }
+.budget-grid input { width: 100%; margin-top: 3px; }
 .approval-item, .verification-item {
   display: flex; gap: 8px; align-items: center;
   margin: 6px 0; padding: 7px; background: rgba(255,255,255,.04);

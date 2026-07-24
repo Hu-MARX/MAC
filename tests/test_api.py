@@ -316,3 +316,49 @@ def test_v2_resume_converges_completed_paused_goal_without_agent_call(
             assert detail["runs"] == []
 
     asyncio.run(main())
+
+
+def test_v2_budget_increase_requires_approval_and_is_audited(app, tmp_path):
+    repo = tmp_path / "project"
+    repo.mkdir()
+
+    async def main():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+                transport=transport, base_url="http://test") as client:
+            created = await client.post("/api/v2/goals", json={
+                "title": "budget approval",
+                "project_path": str(repo),
+                "workspace_mode": "direct",
+                "auto_plan": False,
+                "max_tokens": 100,
+            })
+            goal_id = created.json()["goal"]["id"]
+
+            requested = await client.post(
+                f"/api/v2/goals/{goal_id}/budget/request", json={
+                    "max_tokens": 200,
+                    "reason": "continue bounded verification",
+                })
+            assert requested.status_code == 200, requested.text
+            request_detail = requested.json()
+            assert request_detail["goal"]["max_tokens"] == 100
+            approval = next(
+                item for item in request_detail["approvals"]
+                if item["kind"] == "budget" and item["status"] == "pending")
+
+            approved = await client.post(
+                f"/api/v2/goals/{goal_id}/approvals/{approval['id']}",
+                json={"approved": True, "response": "approved once"})
+            assert approved.status_code == 200, approved.text
+            assert approved.json()["goal"]["max_tokens"] == 200
+
+            public = (
+                await client.get(f"/api/goals/{goal_id}")).json()
+            assert any(
+                item["kind"] == "budget_change"
+                and "100" in item["content"]
+                and "200" in item["content"]
+                for item in public["decisions"])
+
+    asyncio.run(main())

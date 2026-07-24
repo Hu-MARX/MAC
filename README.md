@@ -39,6 +39,8 @@ bin\macctl.bat implemented <goal_id>
 bin\macctl.bat verify <goal_id>
 bin\macctl.bat resume <goal_id>
 bin\macctl.bat accept <goal_id>
+bin\macctl.bat budget <goal_id>
+bin\macctl.bat request-budget <goal_id> --max-tokens 300000 --reason "需要补充验证"
 bin\macctl.bat agents
 bin\macctl.bat models
 bin\macctl.bat test-model hermes-ark-glm52
@@ -47,9 +49,10 @@ bin\macctl.bat test-model hermes-ark-minimax-m3
 
 `plan.json` 格式为 `{"summary":"...","steps":[{"title":"..."}]}`。
 `status` 与 Web 任务详情会公开每次 Run 冻结的 provider、model、模型配置和选型理由，
-并返回验证证据；同时记录 API 调用数、提示/上下文大小、角色轮次上限、工具配置和
-预算结果。任务级 `max_calls` 限制 MAC 调度的 Run 数；供应商实际请求数按每个 Run
-的 `api_calls` 单独记录。CLI 输出统一使用 UTF-8。
+并返回验证证据；同时记录输入、输出、缓存读写、推理 Token、API 调用数、角色轮次
+与单次输出上限、工具配置和预算结果。任务级 `max_calls` 限制 MAC 调度的 Run 数；
+供应商实际请求数按每个 Run 的 `api_calls` 单独记录。Web 和 CLI 都可申请提高预算，
+变更必须经过一次审批并写入决策记录。CLI 输出统一使用 UTF-8。
 
 ### 模型路由
 
@@ -63,8 +66,9 @@ Endpoint 或凭证。Run 会冻结实际 provider、model、选型理由与失�
 或额度不足时按回退链切换，认证失败会停止并要求修复配置。
 结构化 Master 本身也走同一模型路由：平衡模式的普通规划优先低成本配置，明显涉及
 安全、迁移、架构、发布或 Unreal 的规划优先高质量配置；同分配置优先当前角色绑定的
-Agent。每个 Run 还会冻结角色软 Token 上限，超出时记录
-`run_soft_limit_exceeded`，任务总预算仍是停止后续调用的硬上限。
+Agent。每个 Run 会按角色、任务复杂度、风险和成本档位冻结轮次、上下文、软 Token
+与单次输出上限。角色软 Token 使用“输入 + 输出 + 缓存写”口径，缓存读取不触发
+`run_soft_limit_exceeded`；任务总预算仍按供应商报告的总 Token 停止后续调用。
 已完成的 Run 即使使总预算越界，也只会阻止下一次模型调用，不会阻断本地测试、
 证据汇总和状态收敛；暂停任务可通过 Web/API 或 `macctl resume` 恢复。
 `test-model` 使用与正式 Run 相同的短生命周期隔离环境执行最小推理探针，不授予
@@ -86,6 +90,7 @@ Agent。每个 Run 还会冻结角色软 Token 上限，超出时记录
 
 - `mac/engine/orchestrator.py` — tick 驱动的编排：事件（run 完成/卡住/用户介入）→ 组装快照 → 调用主 agent → 执行动作
 - `mac/engine/dispatcher.py` — 子进程调度：spawn / 日志流 / 心跳 / 失败处理（默认不因沉默判定卡死，可用 STALL_SECONDS 开启）
+- `mac/engine/run_artifacts.py` — 将 Run 日志与用量文件保存到 MAC 数据目录，避免污染项目 worktree
 - `mac/mcp_server.py` — MCP 模式的 stdio 桥（工具调用 → 后端 HTTP）
 - `mac/task_gateway.py` — 提供给 Agent 的任务级受控 MCP 网关
 - `mac/engine/mcp_policy.py` — MCP 授权、审计、资源范围和 UE 单写锁
@@ -99,7 +104,8 @@ Agent。每个 Run 还会冻结角色软 Token 上限，超出时记录
 - `mac/agents/` — Codex/Kimi/Hermes/OpenCode profile、统一 CLI 适配与模型目录发现
 - `mac/api/` — REST + WebSocket
 - `mac/ui/` — 无构建步骤的原生 SPA（紫黑主题）
-- `data/workspaces/<goal_id>/` — 每个目标的 plan.md、日志、产出文件（**不随仓库分发**）
+- `data/workspaces/<goal_id>/` — 非 Git 项目的隔离工作区（**不随仓库分发**）
+- `data/runs/<goal_id>/<run_id>/` — Run 日志与用量文件（**不随仓库分发**）
 
 ## 测试
 
@@ -111,7 +117,8 @@ Agent。每个 Run 还会冻结角色软 Token 上限，超出时记录
 
 应用启动时不会自动修改 Codex、Kimi、Hermes 或 OpenCode 的个人 MCP 配置。Unreal MCP 写操作必须持有任务级写授权和全局 UE 单写锁；工具和资源路径可按 Run 限制。
 Git 范围验证同时检查已跟踪改动与未跟踪文件，并按路径边界限制在计划批准的
-`allowed_paths` 内；MAC 自己生成的 `logs/` 会单独记录为系统文件。
+`allowed_paths` 内；新 Run 的日志位于 MAC 数据目录，不写入项目 workspace/worktree。
+旧任务遗留的 `logs/` 仍按系统文件忽略。
 
 现有 CLI 自动批准参数和 API Key 本地存储仍属于过渡实现，尚不能视为完整安全隔离。请勿在未审查策略的情况下用于生产环境或高权限外部系统。
 

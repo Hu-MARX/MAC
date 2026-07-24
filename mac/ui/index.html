@@ -67,6 +67,19 @@
         <section id="v2-panel" class="v2-panel" hidden>
           <h3>结构化任务控制</h3>
           <p id="v2-budget" class="tokens"></p>
+          <p id="v2-token-breakdown" class="tokens"></p>
+          <details class="budget-controls">
+            <summary>申请增加预算</summary>
+            <div class="budget-grid">
+              <label>Run 上限<input id="budget-max-runs" type="number" min="1"></label>
+              <label>Token 上限<input id="budget-max-tokens" type="number" min="1"></label>
+              <label>分钟上限<input id="budget-max-minutes" type="number" min="1"></label>
+              <label>并行上限<input id="budget-max-parallel" type="number" min="1" max="6"></label>
+              <label>重试上限<input id="budget-max-attempts" type="number" min="1"></label>
+            </div>
+            <input id="budget-reason" placeholder="说明为什么需要增加预算">
+            <button id="btn-budget-request">创建一次性审批</button>
+          </details>
           <div id="v2-plan-view"></div>
           <div id="v2-plan-editor" hidden>
             <p class="muted">Master 正在自动生成计划；必要时可在规划阶段手动提交 JSON 计划。</p>
@@ -170,6 +183,6 @@
     </div>
   </div>
 </div>
-<script src="/static/app.js?v=phase5"></script>
+<script src="/static/app.js?v=phase7"></script>
 </body>
 </html>

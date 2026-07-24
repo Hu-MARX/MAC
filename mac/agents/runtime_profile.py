@@ -106,6 +106,12 @@ def _prepare_hermes(root: Path, run: dict, env: dict) -> None:
             config_data = loaded
     config_data.pop("mcp_servers", None)
     config_data["max_turns"] = max(1, int(run.get("max_turns") or 10))
+    model = config_data.get("model")
+    if not isinstance(model, dict):
+        model = {}
+    model["max_tokens"] = max(
+        256, int(run.get("max_output_tokens") or 4096))
+    config_data["model"] = model
     memory = config_data.get("memory")
     if not isinstance(memory, dict):
         memory = {}

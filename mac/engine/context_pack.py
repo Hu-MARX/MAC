@@ -225,7 +225,11 @@ def build_context(goal: dict, plan: dict, step: dict, *,
     else:
         header += (
             "\n先读取指定路径和项目规则，使用精确搜索，避免无目标遍历；"
-            "完成后运行给定验证命令并报告证据。"
+            "实现最小充分方案，不增加任务未要求的功能或大规模测试矩阵；"
+            "给定验收条件和验证命令通过后立即结束，避免重复检查。"
+            "\n最终只输出一个简洁 JSON 对象："
+            '{"status":"done|blocked","changed_files":[],'
+            '"verification_summary":"","remaining_issues":[]}。'
         )
 
     sections = [("task_scope", header, 10_000)]

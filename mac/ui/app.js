@@ -462,13 +462,35 @@ function renderV2(d) {
   const roleUsage = ["master", "executor", "reviewer"].map((role) => {
     const runs = (d.runs || []).filter((run) => run.role === role);
     const tokens = runs.reduce((sum, run) => sum + (run.tokens_total || 0), 0);
+    const output = runs.reduce((sum, run) => sum + (run.tokens_output || 0), 0);
+    const cache = runs.reduce((sum, run) => sum + (run.tokens_cache_read || 0), 0);
     const calls = runs.reduce((sum, run) => sum + (run.api_calls || 0), 0);
-    return `${role} ${tokens.toLocaleString()} tok / ${calls} API`;
+    return `${role} ${tokens.toLocaleString()} gross / ` +
+      `${output.toLocaleString()} out / ${cache.toLocaleString()} cache / ${calls} API`;
   }).join("；");
   $("#v2-budget").textContent =
     `预算：${b.calls || 0}/${g.max_calls || "∞"} Run，` +
     `${(b.tokens || 0).toLocaleString()}/${(g.max_tokens || 0).toLocaleString()} Token，` +
     `并行上限 ${g.max_parallel || 1}。${roleUsage}`;
+  $("#v2-token-breakdown").textContent =
+    `Token 明细：直接计费口径 ${(b.direct_tokens || 0).toLocaleString()}，` +
+    `输入 ${(b.input_tokens || 0).toLocaleString()}，` +
+    `输出 ${(b.output_tokens || 0).toLocaleString()}，` +
+    `缓存读 ${(b.cache_read_tokens || 0).toLocaleString()}，` +
+    `缓存写 ${(b.cache_write_tokens || 0).toLocaleString()}，` +
+    `推理 ${(b.reasoning_tokens || 0).toLocaleString()}，` +
+    `供应商 API ${b.api_calls || 0}，估算成本 $${(b.estimated_cost || 0).toFixed(4)}`;
+  const budgetDefaults = {
+    "#budget-max-runs": g.max_calls,
+    "#budget-max-tokens": g.max_tokens,
+    "#budget-max-minutes": g.max_minutes,
+    "#budget-max-parallel": g.max_parallel,
+    "#budget-max-attempts": g.max_attempts,
+  };
+  for (const [selector, value] of Object.entries(budgetDefaults)) {
+    const input = $(selector);
+    if (document.activeElement !== input) input.value = value || "";
+  }
   const planView = $("#v2-plan-view");
   if (d.plan) {
     planView.innerHTML =
@@ -492,7 +514,11 @@ function renderV2(d) {
   for (const approval of d.approvals || []) {
     const item = document.createElement("div");
     item.className = "approval-item";
-    item.innerHTML = `<span>${escapeHtml(approval.kind)} · ${escapeHtml(approval.status)}</span>`;
+    const requestSummary = approval.kind === "budget"
+      ? ` · ${escapeHtml(JSON.stringify(approval.request.proposed || {}))}`
+      : "";
+    item.innerHTML = `<span>${escapeHtml(approval.kind)} · ` +
+      `${escapeHtml(approval.status)}${requestSummary}</span>`;
     if (approval.status === "pending") {
       const yes = document.createElement("button");
       yes.textContent = "批准";
@@ -571,6 +597,29 @@ $("#btn-v2-accept").onclick = async () => {
   await api.send("POST", `/api/v2/goals/${currentGoalId}/accept`);
   loadGoalDetail(currentGoalId);
 };
+$("#btn-budget-request").onclick = async () => {
+  const detail = await api.get(`/api/v2/goals/${currentGoalId}`);
+  const goal = detail.goal;
+  const candidates = {
+    max_calls: Number($("#budget-max-runs").value),
+    max_tokens: Number($("#budget-max-tokens").value),
+    max_minutes: Number($("#budget-max-minutes").value),
+    max_parallel: Number($("#budget-max-parallel").value),
+    max_attempts: Number($("#budget-max-attempts").value),
+  };
+  const body = {};
+  for (const [key, value] of Object.entries(candidates)) {
+    if (Number.isFinite(value) && value > (goal[key] || 0)) body[key] = value;
+  }
+  if (!Object.keys(body).length) {
+    alert("请至少填写一个高于当前值的预算上限");
+    return;
+  }
+  body.reason = $("#budget-reason").value.trim();
+  await api.send(
+    "POST", `/api/v2/goals/${currentGoalId}/budget/request`, body);
+  loadGoalDetail(currentGoalId);
+};
 
 function renderRuns(runs) {
   const runsEl = $("#gd-runs");
@@ -584,7 +633,11 @@ function renderRuns(runs) {
       r.api_calls ? `${r.api_calls} API` : "",
       r.context_chars ? `${r.context_chars.toLocaleString()} ctx` : "",
       r.max_turns ? `≤${r.max_turns} turns` : "",
+      r.max_output_tokens ? `≤${r.max_output_tokens.toLocaleString()} out/turn` : "",
       r.token_budget ? `${r.token_budget.toLocaleString()} soft tok` : "",
+      r.tokens_input ? `${r.tokens_input.toLocaleString()} in` : "",
+      r.tokens_output ? `${r.tokens_output.toLocaleString()} out` : "",
+      r.tokens_cache_read ? `${r.tokens_cache_read.toLocaleString()} cache` : "",
       r.tool_profile || "",
       r.budget_outcome || "",
     ].filter(Boolean);

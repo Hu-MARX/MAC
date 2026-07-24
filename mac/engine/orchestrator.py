@@ -554,7 +554,10 @@ class Orchestrator:
                 "然后完成你能做的部分并正常结束。系统会把你的请求弹给用户，"
                 "并把用户的反馈转交主 agent 决定后续（继续执行或进入审查）。")
         from .run_policy import prepare_run
-        evidence = prepare_run(goal, role, risk).evidence(prompt)
+        plan = store.plan_detail(goal["id"])
+        complexity = (plan or {}).get("complexity", "normal")
+        evidence = prepare_run(
+            goal, role, risk, complexity=complexity).evidence(prompt)
         if context_meta:
             evidence["context_meta"] = json.dumps(
                 context_meta, ensure_ascii=False)

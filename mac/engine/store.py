@@ -7,7 +7,7 @@ from pathlib import Path
 
 from .. import config
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 9
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_meta (
@@ -62,11 +62,15 @@ CREATE TABLE IF NOT EXISTS runs (
     tokens_input INTEGER NOT NULL DEFAULT 0,
     tokens_output INTEGER NOT NULL DEFAULT 0,
     tokens_total INTEGER NOT NULL DEFAULT 0,
+    tokens_cache_read INTEGER NOT NULL DEFAULT 0,
+    tokens_cache_write INTEGER NOT NULL DEFAULT 0,
+    tokens_reasoning INTEGER NOT NULL DEFAULT 0,
     tokens_estimated INTEGER NOT NULL DEFAULT 1,
     api_calls INTEGER NOT NULL DEFAULT 0,
     prompt_chars INTEGER NOT NULL DEFAULT 0,
     context_chars INTEGER NOT NULL DEFAULT 0,
     max_turns INTEGER NOT NULL DEFAULT 0,
+    max_output_tokens INTEGER NOT NULL DEFAULT 0,
     token_budget INTEGER NOT NULL DEFAULT 0,
     tool_profile TEXT NOT NULL DEFAULT '',
     budget_outcome TEXT NOT NULL DEFAULT '',
@@ -265,6 +269,12 @@ def _migrate(conn: sqlite3.Connection) -> None:
         ("tokens_input", "ALTER TABLE runs ADD COLUMN tokens_input INTEGER NOT NULL DEFAULT 0"),
         ("tokens_output", "ALTER TABLE runs ADD COLUMN tokens_output INTEGER NOT NULL DEFAULT 0"),
         ("tokens_total", "ALTER TABLE runs ADD COLUMN tokens_total INTEGER NOT NULL DEFAULT 0"),
+        ("tokens_cache_read",
+         "ALTER TABLE runs ADD COLUMN tokens_cache_read INTEGER NOT NULL DEFAULT 0"),
+        ("tokens_cache_write",
+         "ALTER TABLE runs ADD COLUMN tokens_cache_write INTEGER NOT NULL DEFAULT 0"),
+        ("tokens_reasoning",
+         "ALTER TABLE runs ADD COLUMN tokens_reasoning INTEGER NOT NULL DEFAULT 0"),
         ("tokens_estimated", "ALTER TABLE runs ADD COLUMN tokens_estimated INTEGER NOT NULL DEFAULT 1"),
         ("model", "ALTER TABLE runs ADD COLUMN model TEXT NOT NULL DEFAULT ''"),
         ("cost", "ALTER TABLE runs ADD COLUMN cost REAL"),
@@ -276,6 +286,8 @@ def _migrate(conn: sqlite3.Connection) -> None:
          "ALTER TABLE runs ADD COLUMN context_chars INTEGER NOT NULL DEFAULT 0"),
         ("max_turns",
          "ALTER TABLE runs ADD COLUMN max_turns INTEGER NOT NULL DEFAULT 0"),
+        ("max_output_tokens",
+         "ALTER TABLE runs ADD COLUMN max_output_tokens INTEGER NOT NULL DEFAULT 0"),
         ("token_budget",
          "ALTER TABLE runs ADD COLUMN token_budget INTEGER NOT NULL DEFAULT 0"),
         ("tool_profile",

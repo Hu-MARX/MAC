@@ -14,7 +14,10 @@ def main() -> int:
         Path(args.usage).write_text(json.dumps({
             "input_tokens": 1200,
             "output_tokens": 300,
-            "total_tokens": 1500,
+            "cache_read_tokens": 700,
+            "cache_write_tokens": 20,
+            "reasoning_tokens": 30,
+            "total_tokens": 2220,
             "api_calls": 3,
             "model": "fake-observed-model",
             "estimated_cost_usd": 0.012,

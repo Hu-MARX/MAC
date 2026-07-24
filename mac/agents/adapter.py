@@ -202,6 +202,7 @@ from pathlib import Path as _Path
 
 def estimate_usage(text: str) -> dict:
     return {"input": 0, "output": 0, "total": max(1, len(text) // 4),
+            "cache_read": 0, "cache_write": 0, "reasoning": 0,
             "api_calls": 0,
             "estimated": True, "model": "", "cost": None}
 
@@ -227,6 +228,9 @@ def _parse_hermes(log_text: str, usage_path: str):
                 "input": d.get("input_tokens", 0),
                 "output": d.get("output_tokens", 0),
                 "total": d.get("total_tokens", 0),
+                "cache_read": d.get("cache_read_tokens", 0),
+                "cache_write": d.get("cache_write_tokens", 0),
+                "reasoning": d.get("reasoning_tokens", 0),
                 "api_calls": d.get("api_calls", 0),
                 "estimated": False,
                 "model": d.get("model", ""),
@@ -260,6 +264,7 @@ def _parse_opencode(log_text: str):
     result = cap_text("\n".join(texts)) if texts else cap_text(log_text)
     if ttot:
         return result, {"input": tin, "output": tout, "total": ttot,
+                        "cache_read": 0, "cache_write": 0, "reasoning": 0,
                         "estimated": False, "model": "", "cost": cost}
     return result, estimate_usage(log_text)
 
@@ -284,6 +289,7 @@ def _parse_codex(log_text: str):
     if total:
         return result, {
             "input": tin, "output": tout, "total": total,
+            "cache_read": 0, "cache_write": 0, "reasoning": 0,
             "estimated": False, "model": "", "cost": None,
         }
     return result, estimate_usage(log_text)

@@ -106,6 +106,15 @@ class ApprovalResolveIn(BaseModel):
     response: str = ""
 
 
+class BudgetChangeIn(BaseModel):
+    max_calls: int | None = None
+    max_tokens: int | None = None
+    max_minutes: int | None = None
+    max_parallel: int | None = None
+    max_attempts: int | None = None
+    reason: str = ""
+
+
 class VerificationResolveIn(BaseModel):
     passed: bool
     response: str = ""
@@ -711,6 +720,47 @@ def build_router(orch: Orchestrator) -> APIRouter:
             orch.structured.schedule_execution(goal_id)
         return _structured_goal_detail(goal_id)
 
+    @router.post("/v2/goals/{goal_id}/budget/request")
+    async def request_structured_budget_change(
+            goal_id: str, body: BudgetChangeIn):
+        from ..engine import budget
+        goal = store.get("goals", "id", goal_id)
+        if not goal:
+            raise HTTPException(404, "goal not found")
+        if goal["status"] in ("accepted", "failed", "cancelled"):
+            raise HTTPException(409, "terminal goal budget cannot change")
+        if store.query(
+                "SELECT id FROM approvals WHERE goal_id = ? "
+                "AND kind = 'budget' AND status = 'pending'",
+                (goal_id,)):
+            raise HTTPException(409, "budget approval already pending")
+        proposed = {}
+        current = {}
+        for field in (
+                "max_calls", "max_tokens", "max_minutes",
+                "max_parallel", "max_attempts"):
+            value = getattr(body, field)
+            if value is None:
+                continue
+            if value <= int(goal.get(field) or 0):
+                raise HTTPException(
+                    400, f"{field} must increase its current value")
+            if field == "max_parallel" and value > budget.HARD_MAX_PARALLEL:
+                raise HTTPException(
+                    400, f"max_parallel cannot exceed "
+                    f"{budget.HARD_MAX_PARALLEL}")
+            current[field] = int(goal.get(field) or 0)
+            proposed[field] = value
+        if not proposed:
+            raise HTTPException(400, "at least one budget increase is required")
+        store.request_approval(
+            goal_id, "budget", {
+                "current": current,
+                "proposed": proposed,
+                "reason": body.reason,
+            }, scope="once")
+        return _structured_goal_detail(goal_id)
+
     @router.post("/v2/goals/{goal_id}/approvals/{approval_id}")
     async def resolve_structured_approval(
             goal_id: str, approval_id: str, body: ApprovalResolveIn):
@@ -718,6 +768,27 @@ def build_router(orch: Orchestrator) -> APIRouter:
         approval = store.get("approvals", "id", approval_id)
         if not approval or approval["goal_id"] != goal_id:
             raise HTTPException(404, "approval not found")
+        if approval["kind"] == "budget":
+            resolved = store.resolve_approval(
+                approval_id, body.approved, body.response)
+            if body.approved:
+                request = json.loads(approval.get("request") or "{}")
+                proposed = request.get("proposed") or {}
+                allowed = {
+                    key: int(value) for key, value in proposed.items()
+                    if key in (
+                        "max_calls", "max_tokens", "max_minutes",
+                        "max_parallel", "max_attempts")
+                }
+                store.update("goals", "id", goal_id, allowed)
+                store.add_decision(goal_id, 0, "budget_change", {
+                    "approval_id": approval_id,
+                    "current": request.get("current") or {},
+                    "proposed": allowed,
+                    "reason": request.get("reason") or "",
+                    "response": body.response,
+                })
+            return _structured_goal_detail(goal_id)
         if approval["kind"] == "plan_revision" and not body.approved:
             store.resolve_approval(approval_id, False, body.response)
             latest = store.plan_detail(goal_id)

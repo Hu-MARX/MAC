@@ -99,3 +99,48 @@ def test_resume_command_uses_structured_resume_endpoint(monkeypatch):
         "path": "/api/v2/goals/goal_1/resume",
         "body": {},
     }
+
+
+def test_request_budget_command_creates_approval(monkeypatch):
+    captured = {}
+
+    def fake_request(_base_url, method, path, body=None):
+        captured.update(method=method, path=path, body=body)
+        return {"ok": True}
+
+    monkeypatch.setattr(cli, "request", fake_request)
+    args = cli.build_parser().parse_args([
+        "request-budget", "goal_1",
+        "--max-tokens", "200000",
+        "--max-runs", "12",
+        "--reason", "review needs one bounded retry",
+    ])
+
+    assert cli.execute(args) == {"ok": True}
+    assert captured == {
+        "method": "POST",
+        "path": "/api/v2/goals/goal_1/budget/request",
+        "body": {
+            "max_calls": 12,
+            "max_tokens": 200000,
+            "reason": "review needs one bounded retry",
+        },
+    }
+
+
+def test_budget_command_returns_only_limits_and_usage(monkeypatch):
+    def fake_request(_base_url, _method, _path, body=None):
+        return {
+            "goal": {"id": "goal_1", "max_tokens": 200000, "max_calls": 12},
+            "budget": {"tokens": 45000, "calls": 3, "api_calls": 7},
+            "runs": [{"id": "should_not_be_repeated"}],
+        }
+
+    monkeypatch.setattr(cli, "request", fake_request)
+    args = cli.build_parser().parse_args(["budget", "goal_1"])
+
+    assert cli.execute(args) == {
+        "goal_id": "goal_1",
+        "limits": {"max_tokens": 200000, "max_calls": 12},
+        "usage": {"tokens": 45000, "calls": 3, "api_calls": 7},
+    }

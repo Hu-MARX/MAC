@@ -29,7 +29,15 @@ class BudgetExceeded(RuntimeError):
 @dataclass(frozen=True)
 class BudgetSnapshot:
     calls: int
+    api_calls: int
     tokens: int
+    direct_tokens: int
+    input_tokens: int
+    output_tokens: int
+    cache_read_tokens: int
+    cache_write_tokens: int
+    reasoning_tokens: int
+    estimated_cost: float
     elapsed_minutes: float
     active_runs: int
 
@@ -41,21 +49,37 @@ def defaults(profile: str) -> dict:
 def snapshot(goal_id: str, exclude_run_id: str = "") -> BudgetSnapshot:
     goal = store.get("goals", "id", goal_id)
     if not goal:
-        return BudgetSnapshot(0, 0, 0, 0)
+        return BudgetSnapshot(
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0.0, 0, 0)
     where = "goal_id = ?"
     params = [goal_id]
     if exclude_run_id:
         where += " AND id != ?"
         params.append(exclude_run_id)
     rows = store.query(
-        "SELECT COUNT(*) calls, COALESCE(SUM(tokens_total), 0) tokens, "
+        "SELECT COUNT(*) calls, "
+        "COALESCE(SUM(api_calls), 0) api_calls, "
+        "COALESCE(SUM(tokens_total), 0) tokens, "
+        "COALESCE(SUM(tokens_input + tokens_output + "
+        "tokens_cache_write), 0) direct_tokens, "
+        "COALESCE(SUM(tokens_input), 0) input_tokens, "
+        "COALESCE(SUM(tokens_output), 0) output_tokens, "
+        "COALESCE(SUM(tokens_cache_read), 0) cache_read_tokens, "
+        "COALESCE(SUM(tokens_cache_write), 0) cache_write_tokens, "
+        "COALESCE(SUM(tokens_reasoning), 0) reasoning_tokens, "
+        "COALESCE(SUM(cost), 0) estimated_cost, "
         "COALESCE(SUM(CASE WHEN status IN ('queued','running','stalled') "
         f"THEN 1 ELSE 0 END), 0) active FROM runs WHERE {where}",
         tuple(params))
     row = rows[0]
     elapsed = max(0.0, (time.time() - goal["created_at"]) / 60)
     return BudgetSnapshot(
-        int(row["calls"]), int(row["tokens"]), elapsed, int(row["active"]))
+        int(row["calls"]), int(row["api_calls"]), int(row["tokens"]),
+        int(row["direct_tokens"]),
+        int(row["input_tokens"]), int(row["output_tokens"]),
+        int(row["cache_read_tokens"]), int(row["cache_write_tokens"]),
+        int(row["reasoning_tokens"]), float(row["estimated_cost"]),
+        elapsed, int(row["active"]))
 
 
 def check_before_start(goal_id: str, run_id: str = "") -> BudgetSnapshot:
@@ -80,7 +104,12 @@ def check_before_start(goal_id: str, run_id: str = "") -> BudgetSnapshot:
     return snap
 
 
-def run_outcome(run: dict, tokens: int) -> str:
+def run_outcome(run: dict, usage: int | dict) -> str:
+    if isinstance(usage, dict):
+        tokens = sum(int(usage.get(field) or 0) for field in (
+            "input", "output", "cache_write"))
+    else:
+        tokens = int(usage)
     limit = int(run.get("token_budget") or 0)
     if limit and tokens >= limit:
         return "run_soft_limit_exceeded"

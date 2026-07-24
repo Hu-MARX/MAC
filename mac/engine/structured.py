@@ -294,10 +294,13 @@ class StructuredOrchestrator:
 
     @staticmethod
     def _step_context(goal: dict, step: dict) -> context_pack.ContextPack:
-        policy = prepare_run(goal, step["role"], step["risk"])
+        plan = store.plan_detail(goal["id"]) or {
+            "summary": "", "steps": [], "complexity": "normal"}
+        policy = prepare_run(
+            goal, step["role"], step["risk"],
+            complexity=plan.get("complexity", "normal"))
         return context_pack.build_context(
-            goal, store.plan_detail(goal["id"]) or {"summary": "", "steps": []},
-            step, runs=store.runs_of_goal(goal["id"]),
+            goal, plan, step, runs=store.runs_of_goal(goal["id"]),
             verifications=store.verifications_of_goal(goal["id"]),
             max_chars=policy.context_limit)
 
