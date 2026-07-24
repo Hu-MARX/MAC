@@ -144,3 +144,22 @@ def test_budget_command_returns_only_limits_and_usage(monkeypatch):
         "limits": {"max_tokens": 200000, "max_calls": 12},
         "usage": {"tokens": 45000, "calls": 3, "api_calls": 7},
     }
+
+
+def test_doctor_command_requests_live_system_status(monkeypatch):
+    captured = {}
+
+    def fake_request(_base_url, method, path, body=None):
+        captured.update(method=method, path=path, body=body)
+        return {"app": {"commit": "abc123"}, "unreal": {
+            "connected": True}}
+
+    monkeypatch.setattr(cli, "request", fake_request)
+    args = cli.build_parser().parse_args(["doctor"])
+
+    assert cli.execute(args)["unreal"]["connected"] is True
+    assert captured == {
+        "method": "GET",
+        "path": "/api/system/status?live=true",
+        "body": None,
+    }

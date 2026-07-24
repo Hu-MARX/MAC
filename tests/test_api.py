@@ -415,3 +415,108 @@ def test_v2_plan_rejects_flattened_verification_command_at_submission(
             assert detail["plan"] is None
 
     asyncio.run(main())
+
+
+def test_v2_manual_verification_resolution_converges_goal_state(
+        app, tmp_path):
+    from mac.engine import store
+    from mac.engine.lifecycle import VerificationEngine
+
+    workspace = tmp_path / "project"
+    workspace.mkdir()
+
+    async def main():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+                transport=transport, base_url="http://test") as client:
+            created = await client.post("/api/v2/goals", json={
+                "title": "manual verification convergence",
+                "project_path": str(workspace),
+                "workspace_mode": "direct",
+                "auto_plan": False,
+            })
+            goal_id = created.json()["goal"]["id"]
+            plan = store.create_plan(goal_id, "manual evidence", [{
+                "title": "PIE",
+                "acceptance_criteria": [{
+                    "type": "pie",
+                    "instructions": "confirm PIE",
+                }],
+            }])
+            store.update("plans", "id", plan["id"], {
+                "status": "approved",
+            })
+            store.update("goals", "id", goal_id, {
+                "status": "implemented",
+            })
+            waiting = await VerificationEngine().verify_goal(goal_id)
+            verification = waiting["verifications"][0]
+            assert waiting["goal"]["status"] == "waiting_user"
+
+            resolved = await client.post(
+                f"/api/v2/goals/{goal_id}/verifications/"
+                f"{verification['id']}",
+                json={"passed": True, "response": "PIE passed"})
+
+            assert resolved.status_code == 200, resolved.text
+            assert resolved.json()["goal"]["status"] == (
+                "awaiting_acceptance")
+            evidence = resolved.json()["verifications"]
+            assert evidence[-1]["status"] == "passed"
+            assert evidence[-1]["output"] == "PIE passed"
+
+    asyncio.run(main())
+
+
+def test_system_status_exposes_live_diagnostics_without_credentials(
+        app, tmp_path, monkeypatch):
+    from mac.engine import store, unreal_bridge
+    from mac.engine.mcp_policy import McpPolicy, UNREAL_SERVER
+
+    unreal_dir = tmp_path / "unreal-mcp"
+    unreal_dir.mkdir()
+    (unreal_dir / "unreal_mcp_server.py").write_text(
+        "# fixture", encoding="utf-8")
+    monkeypatch.setenv("MAC_UNREAL_MCP_DIR", str(unreal_dir))
+
+    async def fake_list_tools():
+        return [{"name": "get_actors_in_level"}]
+
+    monkeypatch.setattr(unreal_bridge, "list_tools", fake_list_tools)
+    grant, _ = McpPolicy().issue_grant(
+        "goal_doctor", "run_doctor", UNREAL_SERVER, "read")
+    store.add_mcp_audit(
+        grant, "get_actor_properties", "read",
+        {"name": "Actor", "api_key": "must-not-leak"}, "succeeded")
+
+    async def main():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+                transport=transport, base_url="http://test") as client:
+            response = await client.get("/api/system/status?live=true")
+
+            assert response.status_code == 200, response.text
+            status = response.json()
+            assert status["app"]["schema_version"] > 0
+            assert status["app"]["commit"]
+            assert status["unreal"] == {
+                "configured": True,
+                "path": str(unreal_dir.resolve()),
+                "path_valid": True,
+                "connected": True,
+                "tool_count": 1,
+                "error": "",
+            }
+            assert set(status["roles"]) == {
+                "master", "executor", "reviewer"}
+            assert all(
+                "api_key" not in agent and "env" not in agent
+                for agent in status["agents"])
+            assert isinstance(status["resource_locks"], list)
+            assert isinstance(status["recent_mcp_audit"], list)
+            assert status["recent_mcp_audit"][0]["arguments"] == {
+                "name": "Actor",
+                "api_key": "***",
+            }
+
+    asyncio.run(main())

@@ -141,6 +141,11 @@ def _validate_plan_steps(steps: list[dict]) -> None:
 def build_router(orch: Orchestrator) -> APIRouter:
     router = APIRouter(prefix="/api")
 
+    @router.get("/system/status")
+    async def system_status(live: bool = False):
+        from ..engine.system_status import snapshot
+        return await snapshot(live=live)
+
     # ---------- agents ----------
 
     def _public(agent: dict) -> dict:
@@ -915,6 +920,7 @@ def build_router(orch: Orchestrator) -> APIRouter:
     async def resolve_manual_verification(
             goal_id: str, verification_id: str,
             body: VerificationResolveIn):
+        from ..engine import lifecycle
         from ..engine.lifecycle import VerificationEngine
         verification = store.get("verifications", "id", verification_id)
         if (not verification or verification["goal_id"] != goal_id

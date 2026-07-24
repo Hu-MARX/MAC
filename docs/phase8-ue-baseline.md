@@ -60,3 +60,14 @@ Windows 环境变量，供后续 `mac` 启动继承。
 
 剩余人工步骤：在 Editor 中启动 PIE，确认项目正常进入运行状态且不存在
 `MAC_ACCEPTANCE_` 前缀的遗留 Actor，然后解析上述人工验证。
+
+## 后续基线偏差
+
+2026-07-24 23:31:18，Editor 将 `Content/3Dmap/map0609.umap` 写入磁盘。该文件不在
+本轮开始前的 Git 改动清单中；发现时临时 Actor 已删除且 UE 写锁为空。
+
+- 当前 Git blob：`9a33100092a213a7923ef5171f83d9e0aa92b69d`
+- HEAD Git blob：`cefb461732088464ec0f6f47099e88498b2a796f`
+
+由于 `.umap` 是二进制资源，无法可靠判断差异是否仅为 Editor 序列化状态。MAC 没有
+擅自恢复或覆盖该文件，等待用户决定保留或恢复。

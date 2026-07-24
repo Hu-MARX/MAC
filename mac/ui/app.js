@@ -2,13 +2,18 @@
 const $ = (s) => document.querySelector(s);
 const api = {
   async get(p) { const r = await fetch(p); return r.json(); },
-  async send(m, p, body) {
+  async send(m, p, body, options = {}) {
     const r = await fetch(p, {
       method: m,
       headers: { "Content-Type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
-    if (!r.ok) { const t = await r.text(); alert(`请求失败 ${r.status}: ${t}`); throw new Error(t); }
+    if (!r.ok) {
+      const t = await r.text();
+      const message = `请求失败 ${r.status}: ${t}`;
+      if (!options.silent) alert(message);
+      throw new Error(message);
+    }
     return r.json();
   },
 };
@@ -31,6 +36,7 @@ document.querySelectorAll(".tab").forEach((b) => {
     document.querySelectorAll(".tab-page").forEach((x) => x.classList.remove("active"));
     b.classList.add("active");
     $("#tab-" + b.dataset.tab).classList.add("active");
+    if (b.dataset.tab === "system") loadSystemStatus(false);
   };
 });
 
@@ -545,28 +551,63 @@ function renderV2(d) {
   for (const verification of d.verifications || []) {
     const item = document.createElement("div");
     item.className = "verification-item";
-    item.textContent = `${verification.criterion_type}: ${verification.status}` +
+    const summary = document.createElement("div");
+    summary.className = "verification-summary";
+    summary.textContent = `${verification.criterion_type}: ${verification.status}` +
       (verification.exit_code === null ? "" : ` (exit ${verification.exit_code})`);
+    item.appendChild(summary);
     if (verification.status === "pending" &&
         ["manual", "pie", "visual"].includes(verification.criterion_type)) {
+      item.classList.add("verification-pending");
+      const instructions = verification.evidence?.instructions;
+      if (instructions) {
+        const hint = document.createElement("div");
+        hint.className = "verification-instructions";
+        hint.textContent = instructions;
+        item.appendChild(hint);
+      }
+      const response = document.createElement("textarea");
+      response.rows = 2;
+      response.placeholder = "填写验收结果或问题说明；未通过时必须说明原因";
+      response.setAttribute("aria-label", "人工验收说明");
+      const feedback = document.createElement("div");
+      feedback.className = "verification-feedback";
       const pass = document.createElement("button");
       pass.textContent = "确认通过";
-      pass.onclick = async () => {
-        await api.send("POST",
-          `/api/v2/goals/${currentGoalId}/verifications/${verification.id}`,
-          { passed: true, response: "用户已确认" });
-        loadGoalDetail(currentGoalId);
-      };
       const fail = document.createElement("button");
-      fail.textContent = "未通过";
+      fail.textContent = "记录未通过";
       fail.className = "danger";
-      fail.onclick = async () => {
-        await api.send("POST",
-          `/api/v2/goals/${currentGoalId}/verifications/${verification.id}`,
-          { passed: false, response: "用户确认未通过" });
-        loadGoalDetail(currentGoalId);
+      const actions = document.createElement("div");
+      actions.className = "verification-actions";
+      const resolve = async (passed) => {
+        const note = response.value.trim();
+        if (!passed && !note) {
+          feedback.textContent = "请先填写未通过的原因。";
+          response.focus();
+          return;
+        }
+        pass.disabled = true;
+        fail.disabled = true;
+        feedback.textContent = "正在提交…";
+        try {
+          await api.send("POST",
+            `/api/v2/goals/${currentGoalId}/verifications/${verification.id}`,
+            {
+              passed,
+              response: note || "用户已确认通过",
+            },
+            { silent: true });
+          await loadGoalDetail(currentGoalId);
+        } catch (error) {
+          feedback.textContent = `${error.message}；输入内容已保留，可重试。`;
+          pass.disabled = false;
+          fail.disabled = false;
+        }
       };
-      item.append(" ", pass, " ", fail);
+      pass.onclick = () => resolve(true);
+      fail.onclick = () => resolve(false);
+      actions.append(pass, fail);
+      item.append(response, feedback, actions);
     }
     verifications.appendChild(item);
   }
@@ -759,6 +800,67 @@ $("#intervene-msg").onkeydown = (e) => { if (e.key === "Enter") $("#btn-interven
 function escapeHtml(s) {
   return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 }
+
+/* ---------- 系统状态与审计 ---------- */
+async function loadSystemStatus(live = false) {
+  $("#system-loading").textContent = live ? "正在连接 Agent 与 Unreal Editor…" : "正在加载…";
+  try {
+    const status = await api.get(`/api/system/status?live=${live}`);
+    const app = status.app;
+    const unreal = status.unreal;
+    const unrealState = unreal.connected === true ? "已连接" :
+      (unreal.connected === false ? "连接失败" :
+        (unreal.path_valid ? "已配置，尚未实时探测" : "未正确配置"));
+    $("#system-summary").innerHTML = `
+      <div class="system-card"><strong>MAC</strong>
+        <span>提交 ${escapeHtml(app.commit)}</span>
+        <span>数据库 schema ${app.schema_version}</span>
+        <span>Python ${escapeHtml(app.python)}</span></div>
+      <div class="system-card ${unreal.connected === false ? "system-error" : ""}">
+        <strong>Unreal MCP</strong>
+        <span>${escapeHtml(unrealState)}</span>
+        <span>${escapeHtml(unreal.path || "未配置路径")}</span>
+        <span>${unreal.tool_count || 0} 个工具</span>
+        ${unreal.error ? `<span class="error-text">${escapeHtml(unreal.error)}</span>` : ""}</div>
+      <div class="system-card"><strong>模型与锁</strong>
+        <span>${status.models.length} 个已启用模型配置</span>
+        <span>${status.resource_locks.length} 个活动资源锁</span>
+        <span>${status.recent_mcp_audit.length} 条最近审计</span></div>`;
+    const roleRows = Object.entries(status.roles).map(([role, agentId]) =>
+      `<tr><td>${escapeHtml(role)}</td><td>${escapeHtml(agentId || "未绑定")}</td></tr>`).join("");
+    const agentRows = status.agents.map((agent) =>
+      `<tr><td>${escapeHtml(agent.name)}</td><td>${escapeHtml(agent.kind)}</td>` +
+      `<td>${agent.available ? "可用" : "不可用"}</td>` +
+      `<td>${agent.controlled_mcp ? "任务网关" : "未隔离"}</td>` +
+      `<td>${escapeHtml(agent.detail || "")}</td></tr>`).join("");
+    $("#system-agents").innerHTML = `
+      <table><thead><tr><th>角色</th><th>绑定</th></tr></thead><tbody>${roleRows}</tbody></table>
+      <table><thead><tr><th>Agent</th><th>类型</th><th>状态</th><th>MCP</th><th>说明</th></tr></thead>
+      <tbody>${agentRows || '<tr><td colspan="5">没有 Agent</td></tr>'}</tbody></table>`;
+    const lockRows = status.resource_locks.map((lock) =>
+      `<tr><td>${escapeHtml(lock.name)}</td><td>${escapeHtml(lock.holder_run_id)}</td>` +
+      `<td>${escapeHtml(lock.goal_id)}</td></tr>`).join("");
+    $("#system-locks").innerHTML = `<table><thead><tr><th>资源</th><th>Run</th><th>任务</th></tr></thead>
+      <tbody>${lockRows || '<tr><td colspan="3">当前没有活动锁</td></tr>'}</tbody></table>`;
+    const auditRows = status.recent_mcp_audit.map((entry) => {
+      const argumentsText = JSON.stringify(entry.arguments || {});
+      return `<tr><td>${new Date(entry.created_at * 1000).toLocaleString()}</td>` +
+        `<td>${escapeHtml(entry.tool_name)}</td><td>${escapeHtml(entry.access)}</td>` +
+        `<td class="audit-${escapeHtml(entry.outcome)}">${escapeHtml(entry.outcome)}</td>` +
+        `<td>${escapeHtml(entry.goal_id)}</td>` +
+        `<td title="${escapeHtml(argumentsText)}">${escapeHtml(argumentsText.slice(0, 120))}</td>` +
+        `<td>${escapeHtml(entry.detail || "")}</td></tr>`;
+    }).join("");
+    $("#system-audit").innerHTML = `<div class="audit-table"><table><thead><tr>` +
+      `<th>时间</th><th>工具</th><th>权限</th><th>结果</th><th>任务</th><th>参数</th><th>说明</th>` +
+      `</tr></thead><tbody>${auditRows || '<tr><td colspan="7">暂无审计记录</td></tr>'}</tbody></table></div>`;
+    $("#system-loading").textContent = `诊断更新时间：${new Date().toLocaleTimeString()}`;
+  } catch (error) {
+    $("#system-loading").textContent = error.message;
+  }
+}
+
+$("#btn-system-refresh").onclick = () => loadSystemStatus(true);
 
 /* ---------- boot ---------- */
 connectWS();

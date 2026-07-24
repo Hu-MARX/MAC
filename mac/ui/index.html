@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>MAC — Multi-Agent Collaboration</title>
-<link rel="stylesheet" href="/static/style.css?v=phase5">
+<link rel="stylesheet" href="/static/style.css?v=phase9">
 </head>
 <body>
 <header>
@@ -14,6 +14,7 @@
   <nav>
     <button class="tab active" data-tab="goals">目标看板</button>
     <button class="tab" data-tab="settings">Agent 设置</button>
+    <button class="tab" data-tab="system">系统状态</button>
   </nav>
   <span id="ws-status" class="ws-off">● 未连接</span>
 </header>
@@ -165,6 +166,25 @@
   <p class="muted">参数模板占位符：<code>{prompt}</code> 任务指令、<code>{workspace}</code> 工作目录、<code>{usage}</code> token 用量输出文件路径。</p>
 </main>
 
+<!-- ============ 系统状态与审计 ============ -->
+<main id="tab-system" class="tab-page">
+  <div class="system-head">
+    <div>
+      <h2>系统状态与审计</h2>
+      <p class="muted">集中查看 MAC 版本、Agent、模型、Unreal MCP、资源锁和最近操作。</p>
+    </div>
+    <button id="btn-system-refresh">运行实时诊断</button>
+  </div>
+  <div id="system-loading" class="muted">打开本页后加载诊断信息。</div>
+  <div id="system-summary" class="system-grid"></div>
+  <h3>角色与 Agent</h3>
+  <div id="system-agents"></div>
+  <h3>资源锁</h3>
+  <div id="system-locks"></div>
+  <h3>最近 Unreal MCP 审计</h3>
+  <div id="system-audit"></div>
+</main>
+
 <!-- 用户操作请求弹窗 -->
 <div id="ua-modal" class="modal-overlay" hidden>
   <div class="modal">
@@ -183,6 +203,6 @@
     </div>
   </div>
 </div>
-<script src="/static/app.js?v=phase7"></script>
+<script src="/static/app.js?v=phase9"></script>
 </body>
 </html>

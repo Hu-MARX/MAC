@@ -43,6 +43,7 @@ bin\macctl.bat budget <goal_id>
 bin\macctl.bat request-budget <goal_id> --max-tokens 300000 --reason "需要补充验证"
 bin\macctl.bat agents
 bin\macctl.bat models
+bin\macctl.bat doctor
 bin\macctl.bat test-model hermes-ark-glm52
 bin\macctl.bat test-model hermes-ark-minimax-m3
 ```
@@ -53,6 +54,8 @@ bin\macctl.bat test-model hermes-ark-minimax-m3
 与单次输出上限、工具配置和预算结果。任务级 `max_calls` 限制 MAC 调度的 Run 数；
 供应商实际请求数按每个 Run 的 `api_calls` 单独记录。Web 和 CLI 都可申请提高预算，
 变更必须经过一次审批并写入决策记录。CLI 输出统一使用 UTF-8。
+`doctor` 会实时检查当前提交、数据库版本、Agent、模型配置、Unreal MCP 连接、
+UE 写锁和最近审计；Web 的“系统状态”页展示同一份脱敏诊断结果。
 
 ### 模型路由
 

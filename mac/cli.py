@@ -82,6 +82,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("agents", help="列出 Agent 及任务 MCP 隔离状态")
     sub.add_parser("models", help="列出可由 Master 选择的模型配置")
+    sub.add_parser("doctor", help="检查 MAC、Agent 和 Unreal MCP 状态")
     test_model = sub.add_parser("test-model", help="最小调用验证模型配置")
     test_model.add_argument("profile_id")
     return parser
@@ -147,6 +148,8 @@ def execute(args):
         return request(args.url, "GET", "/api/agents")
     if args.command == "models":
         return request(args.url, "GET", "/api/model-profiles")
+    if args.command == "doctor":
+        return request(args.url, "GET", "/api/system/status?live=true")
     if args.command == "test-model":
         return request(
             args.url, "POST",
