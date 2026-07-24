@@ -459,10 +459,16 @@ function renderV2(d) {
   $("#v2-panel").hidden = false;
   const g = d.goal;
   const b = d.budget || {};
+  const roleUsage = ["master", "executor", "reviewer"].map((role) => {
+    const runs = (d.runs || []).filter((run) => run.role === role);
+    const tokens = runs.reduce((sum, run) => sum + (run.tokens_total || 0), 0);
+    const calls = runs.reduce((sum, run) => sum + (run.api_calls || 0), 0);
+    return `${role} ${tokens.toLocaleString()} tok / ${calls} API`;
+  }).join("；");
   $("#v2-budget").textContent =
-    `预算：${b.calls || 0}/${g.max_calls || "∞"} 次调用，` +
+    `预算：${b.calls || 0}/${g.max_calls || "∞"} Run，` +
     `${(b.tokens || 0).toLocaleString()}/${(g.max_tokens || 0).toLocaleString()} Token，` +
-    `并行上限 ${g.max_parallel || 1}`;
+    `并行上限 ${g.max_parallel || 1}。${roleUsage}`;
   const planView = $("#v2-plan-view");
   if (d.plan) {
     planView.innerHTML =
@@ -574,10 +580,20 @@ function renderRuns(runs) {
     card.className = "run-card";
     const tk = r.tokens_total ? `${r.tokens_total.toLocaleString()} tok${r.tokens_estimated ? "~" : ""}` : "";
     const deployment = [r.provider, r.model].filter(Boolean).join(" / ");
+    const metrics = [
+      r.api_calls ? `${r.api_calls} API` : "",
+      r.context_chars ? `${r.context_chars.toLocaleString()} ctx` : "",
+      r.max_turns ? `≤${r.max_turns} turns` : "",
+      r.token_budget ? `${r.token_budget.toLocaleString()} soft tok` : "",
+      r.tool_profile || "",
+      r.budget_outcome || "",
+    ].filter(Boolean);
     card.innerHTML = `<div class="head">
       <span class="role">${r.role}</span><span>${escapeHtml(r.title)}</span>
       ${deployment ? `<span class="tk">${escapeHtml(deployment)}</span>` : ""}
       <span class="badge ${r.status}">${r.status}</span><span class="tk">${tk}</span></div>
+      <div class="run-metrics">${metrics.map((item) =>
+        `<span>${escapeHtml(item)}</span>`).join("")}</div>
       <div class="log">加载中…</div>`;
     const head = card.querySelector(".head");
     const log = card.querySelector(".log");

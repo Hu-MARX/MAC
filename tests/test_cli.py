@@ -81,3 +81,21 @@ def test_model_probe_command(monkeypatch):
     assert cli.execute(args) == {"ok": True}
     assert captured["method"] == "POST"
     assert captured["path"].endswith("/hermes-ark-glm52/test")
+
+
+def test_resume_command_uses_structured_resume_endpoint(monkeypatch):
+    captured = {}
+
+    def fake_request(_base_url, method, path, body=None):
+        captured.update(method=method, path=path, body=body)
+        return {"ok": True}
+
+    monkeypatch.setattr(cli, "request", fake_request)
+    args = cli.build_parser().parse_args(["resume", "goal_1"])
+
+    assert cli.execute(args) == {"ok": True}
+    assert captured == {
+        "method": "POST",
+        "path": "/api/v2/goals/goal_1/resume",
+        "body": {},
+    }

@@ -64,7 +64,7 @@ def build_parser() -> argparse.ArgumentParser:
     approve.add_argument("--reject", action="store_true")
     approve.add_argument("--response", default="")
 
-    for name in ("implemented", "verify", "accept"):
+    for name in ("implemented", "verify", "resume", "accept"):
         command = sub.add_parser(name)
         command.add_argument("goal_id")
 
@@ -98,7 +98,7 @@ def execute(args):
             args.url, "POST",
             f"/api/v2/goals/{args.goal_id}/approvals/{args.approval_id}",
             {"approved": not args.reject, "response": args.response})
-    if args.command in ("implemented", "verify", "accept"):
+    if args.command in ("implemented", "verify", "resume", "accept"):
         return request(
             args.url, "POST",
             f"/api/v2/goals/{args.goal_id}/{args.command}", {})

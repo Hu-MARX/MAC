@@ -104,6 +104,5 @@ def enforce_after_run(goal_id: str) -> str | None:
             f"{goal['max_minutes']} 分钟")
     if reason and goal["status"] in (
             "executing", "implemented", "verifying", "running"):
-        store.update("goals", "id", goal_id, {"status": "paused"})
         store.add_decision(goal_id, goal.get("tick_count", 0), "budget", reason)
     return reason

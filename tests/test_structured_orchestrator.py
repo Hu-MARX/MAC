@@ -90,6 +90,22 @@ def test_master_plan_is_normalized_and_requires_approval(tmp_path):
     assert store.approvals_of_goal("g_struct")[0]["kind"] == "plan"
 
 
+def test_automatic_evidence_removes_redundant_manual_criterion(tmp_path):
+    insert_goal(tmp_path)
+    output = """{"summary":"实现并审查","complexity":"risky","steps":[
+      {"title":"实现","description":"实现需求","role":"executor","risk":"safe"},
+      {"title":"审查","description":"只读审查","role":"reviewer","risk":"safe",
+       "verification_commands":[["python","-m","pytest","-q"]],
+       "acceptance_criteria":[{"type":"manual"},{"type":"git_diff_scope"}]}
+    ]}"""
+    runner = StructuredOrchestrator(FakeOrchestrator(output))
+
+    asyncio.run(runner.generate_plan("g_struct"))
+
+    reviewer = store.plan_detail("g_struct")["steps"][1]
+    assert reviewer["acceptance_criteria"] == [{"type": "git_diff_scope"}]
+
+
 def test_approved_plan_executes_and_enters_acceptance(tmp_path):
     insert_goal(tmp_path)
     fake = FakeOrchestrator("""{"summary":"完成","complexity":"risky","steps":[

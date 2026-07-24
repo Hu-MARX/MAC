@@ -664,22 +664,36 @@ def build_router(orch: Orchestrator) -> APIRouter:
         goal = store.get("goals", "id", goal_id)
         if not goal:
             raise HTTPException(404, "goal not found")
-        if goal["status"] not in ("executing", "implemented", "blocked"):
+        revising_pending = goal["status"] == "awaiting_plan_approval"
+        if goal["status"] not in (
+                "awaiting_plan_approval", "executing",
+                "implemented", "blocked"):
             raise HTTPException(409, "goal cannot revise its plan now")
         if not body.steps or any(not step.get("title") for step in body.steps):
             raise HTTPException(400, "revision requires titled steps")
         previous = store.plan_detail(goal_id)
+        previous_status = previous["status"] if previous else ""
         if previous:
             store.update("plans", "id", previous["id"], {
                 "status": "superseded",
             })
+        if revising_pending:
+            for pending in store.query(
+                    "SELECT id FROM approvals WHERE goal_id = ? "
+                    "AND kind IN ('plan', 'plan_revision') "
+                    "AND status = 'pending'",
+                    (goal_id,)):
+                store.resolve_approval(
+                    pending["id"], False, "superseded by plan revision")
         plan = store.create_plan(
             goal_id, body.summary, body.steps, complexity=body.complexity)
-        lifecycle.transition(goal_id, "awaiting_plan_approval")
+        if not revising_pending:
+            lifecycle.transition(goal_id, "awaiting_plan_approval")
         approval = store.request_approval(
             goal_id, "plan_revision", {
                 "plan_id": plan["id"], "version": plan["version"],
                 "previous_version": previous["version"] if previous else 0,
+                "previous_status": previous_status,
                 "reason": body.summary,
             }, scope="task")
         risky = any(
@@ -709,14 +723,24 @@ def build_router(orch: Orchestrator) -> APIRouter:
             latest = store.plan_detail(goal_id)
             if latest:
                 store.update("plans", "id", latest["id"], {"status": "rejected"})
+            request = json.loads(approval.get("request") or "{}")
             prior = store.query(
                 "SELECT id FROM plans WHERE goal_id = ? "
                 "AND status = 'superseded' ORDER BY version DESC LIMIT 1",
                 (goal_id,))
             if prior:
                 store.update("plans", "id", prior[0]["id"], {
-                    "status": "approved",
+                    "status": request.get("previous_status") or "approved",
                 })
+            if request.get("previous_status") == "draft" and prior:
+                previous = store.get("plans", "id", prior[0]["id"])
+                store.request_approval(
+                    goal_id, "plan", {
+                        "plan_id": previous["id"],
+                        "version": previous["version"],
+                        "restored_after_rejected_revision": True,
+                    }, scope="task")
+                return _structured_goal_detail(goal_id)
             lifecycle.transition(goal_id, "executing")
             orch.structured.schedule_execution(goal_id)
             return _structured_goal_detail(goal_id)
@@ -764,6 +788,22 @@ def build_router(orch: Orchestrator) -> APIRouter:
             raise HTTPException(404, str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
+
+    @router.post("/v2/goals/{goal_id}/resume")
+    async def resume_structured_goal(goal_id: str):
+        """Resume orchestration; completed steps converge without a model call."""
+        from ..engine import lifecycle
+        goal = store.get("goals", "id", goal_id)
+        if not goal:
+            raise HTTPException(404, "goal not found")
+        if goal["status"] != "paused":
+            raise HTTPException(409, "goal is not paused")
+        try:
+            lifecycle.transition(goal_id, "executing")
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        orch.structured.schedule_execution(goal_id)
+        return _structured_goal_detail(goal_id)
 
     @router.post("/v2/goals/{goal_id}/accept")
     async def accept_structured_goal(goal_id: str):

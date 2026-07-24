@@ -40,6 +40,23 @@ def test_run_token_budget_is_a_recoverable_soft_limit():
     assert budget.run_outcome(run, 25_000) == "run_soft_limit_exceeded"
 
 
+def test_completed_run_over_budget_allows_local_convergence_but_blocks_next_run():
+    make_goal(max_tokens=100)
+    store.insert("runs", {
+        "id": "expensive", "goal_id": "goal_budget", "role": "reviewer",
+        "agent_id": "a", "title": "review", "prompt": "", "status": "done",
+        "tokens_total": 101, "created_at": time.time(),
+        "parent_run_id": None,
+    })
+
+    reason = budget.enforce_after_run("goal_budget")
+
+    assert reason
+    assert store.get("goals", "id", "goal_budget")["status"] == "executing"
+    with pytest.raises(budget.BudgetExceeded, match="Token"):
+        budget.check_before_start("goal_budget", "new")
+
+
 def test_mode_policy_matrix():
     assert mode_policy.evaluate(
         "automatic", "initial_plan").required is True

@@ -315,6 +315,16 @@ class StructuredOrchestrator:
             risk = raw.get("risk", "safe")
             if risk not in RISKS:
                 risk = "important"
+            commands = self._commands(raw.get("verification_commands"))
+            criteria = (
+                raw.get("acceptance_criteria")
+                if isinstance(raw.get("acceptance_criteria"), list)
+                else [])
+            if commands:
+                criteria = [
+                    item for item in criteria
+                    if not isinstance(item, dict)
+                    or item.get("type") != "manual"]
             steps.append({
                 "title": str(raw["title"])[:120],
                 "description": str(raw.get("description", ""))[:12000],
@@ -326,12 +336,8 @@ class StructuredOrchestrator:
                     "" if self._is_unreal(goal)
                     else str(raw.get("parallel_group", ""))[:80]),
                 "allowed_paths": self._string_list(raw.get("allowed_paths")),
-                "verification_commands": self._commands(
-                    raw.get("verification_commands")),
-                "acceptance_criteria": (
-                    raw.get("acceptance_criteria")
-                    if isinstance(raw.get("acceptance_criteria"), list)
-                    else []),
+                "verification_commands": commands,
+                "acceptance_criteria": criteria,
             })
         if not steps:
             steps = self._fallback_plan(goal)["steps"]

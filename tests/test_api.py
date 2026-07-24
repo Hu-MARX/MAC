@@ -215,3 +215,104 @@ def test_v2_goal_plan_approval_and_verification(app, tmp_path):
             accepted = await client.post(f"/api/v2/goals/{goal_id}/accept")
             assert accepted.json()["goal"]["status"] == "accepted"
     asyncio.run(main())
+
+
+def test_v2_pending_plan_can_be_revised_without_cancelling_goal(app, tmp_path):
+    repo = tmp_path / "project"
+    repo.mkdir()
+
+    async def main():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+                transport=transport, base_url="http://test") as client:
+            created = await client.post("/api/v2/goals", json={
+                "title": "revise pending plan",
+                "project_path": str(repo),
+                "mode": "cautious",
+                "workspace_mode": "direct",
+                "auto_plan": False,
+            })
+            assert created.status_code == 200, created.text
+            goal_id = created.json()["goal"]["id"]
+
+            first = await client.post(f"/api/v2/goals/{goal_id}/plan", json={
+                "summary": "first draft",
+                "steps": [{"title": "incorrect step"}],
+            })
+            assert first.status_code == 200, first.text
+            first_plan = first.json()["plan"]
+            first_approval = first.json()["approval"]
+
+            revised = await client.post(
+                f"/api/v2/goals/{goal_id}/plan/revise", json={
+                    "summary": "corrected before approval",
+                    "steps": [{
+                        "title": "corrected step",
+                        "risk": "important",
+                    }],
+                })
+            assert revised.status_code == 200, revised.text
+            detail = revised.json()
+            assert detail["goal"]["status"] == "awaiting_plan_approval"
+            assert detail["plan"]["version"] == first_plan["version"] + 1
+            assert detail["plan"]["summary"] == "corrected before approval"
+
+            approvals = {item["id"]: item for item in detail["approvals"]}
+            assert approvals[first_approval["id"]]["status"] == "rejected"
+            pending = [
+                item for item in detail["approvals"]
+                if item["kind"] == "plan_revision"
+                and item["status"] == "pending"
+            ]
+            assert len(pending) == 1
+
+            from mac.engine import store
+            old_plan = store.get("plans", "id", first_plan["id"])
+            assert old_plan["status"] == "superseded"
+
+    asyncio.run(main())
+
+
+def test_v2_resume_converges_completed_paused_goal_without_agent_call(
+        app, tmp_path):
+    from mac.engine import store
+
+    repo = tmp_path / "project"
+    repo.mkdir()
+
+    async def main():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+                transport=transport, base_url="http://test") as client:
+            created = await client.post("/api/v2/goals", json={
+                "title": "resume local convergence",
+                "project_path": str(repo),
+                "workspace_mode": "direct",
+                "auto_plan": False,
+            })
+            goal_id = created.json()["goal"]["id"]
+            plan = store.create_plan(
+                goal_id, "already implemented", [{
+                    "title": "completed",
+                    "acceptance_criteria": [],
+                    "verification_commands": [],
+                }])
+            store.update("plans", "id", plan["id"], {"status": "approved"})
+            for step in plan["steps"]:
+                store.update(
+                    "steps", "id", step["id"], {"status": "implemented"})
+            store.update("goals", "id", goal_id, {"status": "paused"})
+
+            resumed = await client.post(f"/api/v2/goals/{goal_id}/resume")
+            assert resumed.status_code == 200, resumed.text
+
+            for _ in range(50):
+                await asyncio.sleep(0.02)
+                detail = (
+                    await client.get(f"/api/v2/goals/{goal_id}")).json()
+                if detail["goal"]["status"] == "awaiting_acceptance":
+                    break
+            assert detail["goal"]["status"] == "awaiting_acceptance"
+            assert detail["runs"] == []
+
+    asyncio.run(main())

@@ -37,6 +37,7 @@ bin\macctl.bat revise-plan <goal_id> revised-plan.json
 bin\macctl.bat approve <goal_id> <approval_id>
 bin\macctl.bat implemented <goal_id>
 bin\macctl.bat verify <goal_id>
+bin\macctl.bat resume <goal_id>
 bin\macctl.bat accept <goal_id>
 bin\macctl.bat agents
 bin\macctl.bat models
@@ -47,7 +48,8 @@ bin\macctl.bat test-model hermes-ark-minimax-m3
 `plan.json` 格式为 `{"summary":"...","steps":[{"title":"..."}]}`。
 `status` 与 Web 任务详情会公开每次 Run 冻结的 provider、model、模型配置和选型理由，
 并返回验证证据；同时记录 API 调用数、提示/上下文大小、角色轮次上限、工具配置和
-预算结果。CLI 输出统一使用 UTF-8。
+预算结果。任务级 `max_calls` 限制 MAC 调度的 Run 数；供应商实际请求数按每个 Run
+的 `api_calls` 单独记录。CLI 输出统一使用 UTF-8。
 
 ### 模型路由
 
@@ -63,6 +65,8 @@ Endpoint 或凭证。Run 会冻结实际 provider、model、选型理由与失�
 安全、迁移、架构、发布或 Unreal 的规划优先高质量配置；同分配置优先当前角色绑定的
 Agent。每个 Run 还会冻结角色软 Token 上限，超出时记录
 `run_soft_limit_exceeded`，任务总预算仍是停止后续调用的硬上限。
+已完成的 Run 即使使总预算越界，也只会阻止下一次模型调用，不会阻断本地测试、
+证据汇总和状态收敛；暂停任务可通过 Web/API 或 `macctl resume` 恢复。
 `test-model` 使用与正式 Run 相同的短生命周期隔离环境执行最小推理探针，不授予
 写权限，也不会修改 Agent 的个人 MCP 配置。
 

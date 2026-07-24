@@ -163,15 +163,22 @@ class Dispatcher:
                     await killer.wait()
                 else:
                     proc.kill()
+                await asyncio.wait_for(proc.wait(), timeout=5)
             except ProcessLookupError:
                 pass
-            try:
-                await asyncio.wait_for(proc.wait(), timeout=5)
             except asyncio.TimeoutError:
-                with suppress(ProcessLookupError):
+                with suppress(ProcessLookupError, PermissionError):
                     proc.kill()
-                with suppress(asyncio.TimeoutError):
+                with suppress(
+                        asyncio.TimeoutError, ProcessLookupError,
+                        PermissionError):
                     await asyncio.wait_for(proc.wait(), timeout=5)
+            except PermissionError as exc:
+                if row:
+                    store.add_decision(
+                        row["goal_id"], 0, "note",
+                        f"Run {run_id} process handle could not be accessed "
+                        f"during stop: {exc}. Logical cleanup continued.")
 
         pump = self.pump_tasks.get(run_id)
         if pump and pump is not asyncio.current_task():
@@ -261,15 +268,23 @@ class Dispatcher:
         self.pump_tasks.pop(run_id, None)
         from ..agents.runtime_profile import cleanup
         profile = self.runtime_profiles.pop(run_id, None)
-        if not cleanup(profile):
-            row = store.get("runs", "id", run_id)
-            if row:
-                store.add_decision(
-                    row["goal_id"], 0, "note",
-                    f"Run {run_id} 的隔离目录仍被子进程占用，"
-                    "已保留待下次安全清理，不影响个人配置。")
-        store.revoke_run_mcp_grants(run_id)
-        self.completions.setdefault(run_id, asyncio.Event()).set()
+        cleanup_error = ""
+        try:
+            if not cleanup(profile):
+                cleanup_error = "runtime directory is still in use"
+        except Exception as exc:
+            cleanup_error = str(exc)
+        try:
+            if cleanup_error:
+                row = store.get("runs", "id", run_id)
+                if row:
+                    store.add_decision(
+                        row["goal_id"], 0, "note",
+                        f"Run {run_id} runtime cleanup was deferred: "
+                        f"{cleanup_error}. Locks and grants were still released.")
+            store.revoke_run_mcp_grants(run_id)
+        finally:
+            self.completions.setdefault(run_id, asyncio.Event()).set()
 
     async def _watchdog_loop(self) -> None:
         while True:

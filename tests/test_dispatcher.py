@@ -110,3 +110,59 @@ def test_dispatcher_enforces_budget_before_spawn(tmp_path):
         assert store.get("goals", "id", "g1")["status"] == "paused"
         assert run["id"] not in disp.procs
     asyncio.run(main())
+
+
+def test_cleanup_failure_still_wakes_waiters_and_revokes_grants(monkeypatch):
+    from mac.agents import runtime_profile
+    from mac.engine.mcp_policy import McpPolicy, UNREAL_SERVER
+
+    disp = Dispatcher(collect([]))
+    run = make_run(status="stopped")
+    disp.runtime_profiles[run["id"]] = object()
+    disp.completions[run["id"]] = asyncio.Event()
+    McpPolicy().issue_grant(
+        "g1", run["id"], UNREAL_SERVER, "read")
+
+    def fail_cleanup(_profile):
+        raise PermissionError("runtime directory is still in use")
+
+    monkeypatch.setattr(runtime_profile, "cleanup", fail_cleanup)
+    disp._cleanup_run(run["id"])
+
+    assert disp.completions[run["id"]].is_set()
+    grants = store.query(
+        "SELECT status FROM mcp_grants WHERE run_id = ?", (run["id"],))
+    assert grants and all(item["status"] == "revoked" for item in grants)
+
+
+def test_stop_survives_os_process_access_errors(monkeypatch):
+    class InaccessibleProcess:
+        returncode = None
+        pid = 999999
+
+        async def wait(self):
+            raise PermissionError("process handle is inaccessible")
+
+        def kill(self):
+            raise PermissionError("process cannot be killed")
+
+    class CompletedKiller:
+        async def wait(self):
+            return 0
+
+    async def fake_subprocess(*_args, **_kwargs):
+        return CompletedKiller()
+
+    async def main():
+        disp = Dispatcher(collect([]))
+        run = make_run(status="running")
+        disp.procs[run["id"]] = InaccessibleProcess()
+        monkeypatch.setattr(
+            asyncio, "create_subprocess_exec", fake_subprocess)
+
+        await disp.stop(run["id"])
+
+        assert store.get("runs", "id", run["id"])["status"] == "stopped"
+        assert disp.completions[run["id"]].is_set()
+
+    asyncio.run(main())
