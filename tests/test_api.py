@@ -115,6 +115,20 @@ def test_task_scoped_mcp_gateway(app, monkeypatch):
     asyncio.run(main())
 
 
+def test_model_profiles_are_exposed_without_credentials(app):
+    async def main():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+                transport=transport, base_url="http://test") as client:
+            response = await client.get("/api/model-profiles")
+            assert response.status_code == 200
+            profiles = {item["id"]: item for item in response.json()}
+            assert profiles["hermes-ark-glm52"]["model"] == "glm-5.2"
+            assert profiles["hermes-ark-minimax-m3"]["cost_rank"] == 1
+            assert all("api_key" not in item for item in profiles.values())
+    asyncio.run(main())
+
+
 def test_restart_marks_interrupted_runs_and_releases_locks():
     from mac.engine import store
     from mac.main import create_app
@@ -133,7 +147,9 @@ def test_restart_marks_interrupted_runs_and_releases_locks():
     assert store.acquire_resource_lock(
         "unreal-editor:write", "goal_restart", "run_restart")
     create_app()
-    assert store.get("runs", "id", "run_restart")["status"] == "failed"
+    recovered = store.get("runs", "id", "run_restart")
+    assert recovered["status"] == "interrupted"
+    assert recovered["failure_type"] == "service_interrupted"
     assert not store.query(
         "SELECT * FROM resource_locks WHERE holder_run_id = ?",
         ("run_restart",))

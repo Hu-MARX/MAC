@@ -40,3 +40,16 @@ def test_plan_command_reads_utf8_json(tmp_path, monkeypatch):
     assert cli.execute(args) == {"ok": True}
     assert captured["body"]["summary"] == "计划"
     assert captured["body"]["steps"][0]["title"] == "验证"
+
+
+def test_models_command_lists_routable_profiles(monkeypatch):
+    captured = {}
+
+    def fake_request(_base_url, method, path, body=None):
+        captured.update(method=method, path=path, body=body)
+        return []
+
+    monkeypatch.setattr(cli, "request", fake_request)
+    args = cli.build_parser().parse_args(["models"])
+    assert cli.execute(args) == []
+    assert captured["path"] == "/api/model-profiles"

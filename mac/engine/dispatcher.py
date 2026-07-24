@@ -138,7 +138,7 @@ class Dispatcher:
     async def wait(self, run_id: str) -> dict:
         """Block until the run reaches a terminal state; return the run row."""
         row = store.get("runs", "id", run_id)
-        if row and row["status"] in ("done", "failed", "stopped"):
+        if row and row["status"] in ("done", "failed", "stopped", "interrupted"):
             return row
         completion = self.completions.setdefault(run_id, asyncio.Event())
         await completion.wait()
@@ -234,7 +234,8 @@ class Dispatcher:
             "tokens_input": usage["input"], "tokens_output": usage["output"],
             "tokens_total": usage["total"],
             "tokens_estimated": 1 if usage["estimated"] else 0,
-            "model": usage.get("model", ""), "cost": usage.get("cost"),
+            "model": usage.get("model") or row.get("model", ""),
+            "cost": usage.get("cost"), "failure_type": error_type,
         })
         from .budget import enforce_after_run
         enforce_after_run(row["goal_id"])

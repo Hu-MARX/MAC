@@ -36,6 +36,23 @@ class RoleIn(BaseModel):
     agent_id: str
 
 
+class ModelProfileIn(BaseModel):
+    name: str
+    agent_id: str
+    provider: str = ""
+    model: str = ""
+    base_url: str = ""
+    credential_agent_id: str = ""
+    roles: list[str] = ["executor"]
+    capabilities: list[str] = []
+    quality_rank: int = 3
+    cost_rank: int = 3
+    context_window: int = 0
+    enabled: bool = True
+    fallback_profile_id: str = ""
+    description: str = ""
+
+
 class GoalIn(BaseModel):
     title: str = ""
     brief: str = ""
@@ -238,6 +255,24 @@ def build_router(orch: Orchestrator) -> APIRouter:
             raise HTTPException(404, "agent not found")
         from ..agents import discovery
         return await discovery.discover(agent["cli"])
+
+    # ---------- model deployments ----------
+
+    @router.get("/model-profiles")
+    def list_model_profiles():
+        return store.list_model_profiles()
+
+    @router.put("/model-profiles/{profile_id}")
+    def update_model_profile(profile_id: str, body: ModelProfileIn):
+        if not registry.get_agent(body.agent_id):
+            raise HTTPException(404, "agent not found")
+        if not 1 <= body.quality_rank <= 5 or not 1 <= body.cost_rank <= 5:
+            raise HTTPException(400, "quality_rank/cost_rank must be 1..5")
+        if not set(body.roles) <= {"master", "executor", "reviewer"}:
+            raise HTTPException(400, "invalid role")
+        return store.upsert_model_profile({
+            "id": profile_id, **body.model_dump(),
+        })
 
     # ---------- roles ----------
 
@@ -539,6 +574,46 @@ def build_router(orch: Orchestrator) -> APIRouter:
             scope="task")
         return {"plan": plan, "approval": approval}
 
+    @router.post("/v2/goals/{goal_id}/plan/revise")
+    async def revise_structured_plan(goal_id: str, body: StructuredPlanIn):
+        """Create an auditable new plan version; never replace approved steps."""
+        from ..engine import lifecycle
+        goal = store.get("goals", "id", goal_id)
+        if not goal:
+            raise HTTPException(404, "goal not found")
+        if goal["status"] not in ("executing", "implemented", "blocked"):
+            raise HTTPException(409, "goal cannot revise its plan now")
+        if not body.steps or any(not step.get("title") for step in body.steps):
+            raise HTTPException(400, "revision requires titled steps")
+        previous = store.plan_detail(goal_id)
+        if previous:
+            store.update("plans", "id", previous["id"], {
+                "status": "superseded",
+            })
+        plan = store.create_plan(
+            goal_id, body.summary, body.steps, complexity=body.complexity)
+        lifecycle.transition(goal_id, "awaiting_plan_approval")
+        approval = store.request_approval(
+            goal_id, "plan_revision", {
+                "plan_id": plan["id"], "version": plan["version"],
+                "previous_version": previous["version"] if previous else 0,
+                "reason": body.summary,
+            }, scope="task")
+        risky = any(
+            step.get("risk", "safe") != "safe" for step in body.steps)
+        auto_approve = (
+            goal.get("mode") == "automatic"
+            or (goal.get("mode") == "cautious" and not risky))
+        if auto_approve:
+            store.update("approvals", "id", approval["id"], {
+                "kind": "plan",
+            })
+            lifecycle.approve_plan(
+                goal_id, approval["id"],
+                "按任务模式自动批准计划修订")
+            orch.structured.schedule_execution(goal_id)
+        return _structured_goal_detail(goal_id)
+
     @router.post("/v2/goals/{goal_id}/approvals/{approval_id}")
     async def resolve_structured_approval(
             goal_id: str, approval_id: str, body: ApprovalResolveIn):
@@ -546,6 +621,25 @@ def build_router(orch: Orchestrator) -> APIRouter:
         approval = store.get("approvals", "id", approval_id)
         if not approval or approval["goal_id"] != goal_id:
             raise HTTPException(404, "approval not found")
+        if approval["kind"] == "plan_revision" and not body.approved:
+            store.resolve_approval(approval_id, False, body.response)
+            latest = store.plan_detail(goal_id)
+            if latest:
+                store.update("plans", "id", latest["id"], {"status": "rejected"})
+            prior = store.query(
+                "SELECT id FROM plans WHERE goal_id = ? "
+                "AND status = 'superseded' ORDER BY version DESC LIMIT 1",
+                (goal_id,))
+            if prior:
+                store.update("plans", "id", prior[0]["id"], {
+                    "status": "approved",
+                })
+            lifecycle.transition(goal_id, "executing")
+            orch.structured.schedule_execution(goal_id)
+            return _structured_goal_detail(goal_id)
+        if approval["kind"] == "plan_revision":
+            store.update("approvals", "id", approval_id, {"kind": "plan"})
+            approval["kind"] = "plan"
         if approval["kind"] != "plan":
             resolved = store.resolve_approval(
                 approval_id, body.approved, body.response)

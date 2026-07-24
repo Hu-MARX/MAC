@@ -54,6 +54,9 @@ def build_parser() -> argparse.ArgumentParser:
     plan = sub.add_parser("plan", help="从 JSON 文件提交计划")
     plan.add_argument("goal_id")
     plan.add_argument("file", type=Path)
+    revise = sub.add_parser("revise-plan", help="提交可审计的计划修订")
+    revise.add_argument("goal_id")
+    revise.add_argument("file", type=Path)
 
     approve = sub.add_parser("approve", help="批准或拒绝审批")
     approve.add_argument("goal_id")
@@ -66,6 +69,7 @@ def build_parser() -> argparse.ArgumentParser:
         command.add_argument("goal_id")
 
     sub.add_parser("agents", help="列出 Agent 及任务 MCP 隔离状态")
+    sub.add_parser("models", help="列出可由 Master 选择的模型配置")
     return parser
 
 
@@ -82,6 +86,11 @@ def execute(args):
         plan = json.loads(args.file.read_text(encoding="utf-8"))
         return request(args.url, "POST", f"/api/v2/goals/{args.goal_id}/plan",
                        plan)
+    if args.command == "revise-plan":
+        plan = json.loads(args.file.read_text(encoding="utf-8"))
+        return request(
+            args.url, "POST",
+            f"/api/v2/goals/{args.goal_id}/plan/revise", plan)
     if args.command == "approve":
         return request(
             args.url, "POST",
@@ -93,6 +102,8 @@ def execute(args):
             f"/api/v2/goals/{args.goal_id}/{args.command}", {})
     if args.command == "agents":
         return request(args.url, "GET", "/api/agents")
+    if args.command == "models":
+        return request(args.url, "GET", "/api/model-profiles")
     raise AssertionError(args.command)
 
 

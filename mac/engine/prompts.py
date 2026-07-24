@@ -94,6 +94,22 @@ def _pool_text(executor_pool: list[dict] | None) -> str:
     return "\n".join(lines)
 
 
+def _profile_text(model_profiles: list[dict] | None) -> str:
+    if not model_profiles:
+        return "（空——使用 Agent 默认配置）"
+    lines = []
+    for profile in model_profiles:
+        lines.append(
+            f"  - model_profile_id: {profile['id']}；"
+            f"Agent: {profile.get('agent_id', '')}；"
+            f"供应商: {profile.get('provider', '')}；"
+            f"模型: {profile.get('model', '')}；"
+            f"质量等级: {profile.get('quality_rank', 3)}/5；"
+            f"成本等级: {profile.get('cost_rank', 3)}/5（越低越便宜）；"
+            f"{profile.get('description', '')}")
+    return "\n".join(lines)
+
+
 MCP_PROTOCOL = """\
 你是 MAC 多 agent 协作系统的主 agent（master），负责规划方案、调度执行与审查、把控全局。
 你已连接 MCP 工具集 mac-orchestrator，所有决策都通过工具调用执行，不要输出 JSON 代码块。
@@ -165,6 +181,8 @@ STRUCTURED_PLAN_PROTOCOL = """\
     "role": "executor|reviewer",
     "risk": "safe|important|destructive|external",
     "agent_id": "可选，执行池 Agent ID",
+    "model_profile_id": "可选，只能填写候选模型配置 ID",
+    "selection_reason": "选择该模型配置的原因",
     "parallel_group": "可选；只有互不依赖且写入范围不重叠时才相同",
     "allowed_paths": ["允许修改的相对路径前缀"],
     "verification_commands": [["命令","参数"]],
@@ -182,10 +200,15 @@ STRUCTURED_PLAN_PROTOCOL = """\
 """
 
 
-def structured_plan_prompt(goal: dict, executor_pool: list[dict]) -> str:
+def structured_plan_prompt(goal: dict, executor_pool: list[dict],
+                           model_profiles: list[dict] | None = None) -> str:
     return (
         STRUCTURED_PLAN_PROTOCOL
         + "\n可用执行 Agent：\n" + _pool_text(executor_pool)
+        + "\n已授权模型配置：\n" + _profile_text(model_profiles)
+        + "\n选型规则：GLM 5.2 编程能力强，复杂、重要和审查任务优先；"
+          "MiniMax M3 成本低，简单、安全和成本优先任务优先。"
+          "只能选择上述 model_profile_id，不能填写任意供应商、端点或凭证。\n"
         + "\n任务信息：\n"
         + json.dumps({
             "title": goal["title"], "brief": goal["brief"],
@@ -193,6 +216,7 @@ def structured_plan_prompt(goal: dict, executor_pool: list[dict]) -> str:
             "source_workspace": goal.get("source_workspace", ""),
             "workspace_mode": goal.get("workspace_mode", ""),
             "mode": goal.get("mode", "cautious"),
+            "cost_profile": goal.get("cost_profile", "balanced"),
         }, ensure_ascii=False, indent=2)
     )
 

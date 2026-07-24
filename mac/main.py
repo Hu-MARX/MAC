@@ -9,7 +9,7 @@ from . import config
 from .agents import registry
 from .api.routes import build_router
 from .api.ws import build_ws_router
-from .engine import store
+from .engine import model_router, store
 from .engine.dispatcher import Dispatcher
 from .engine.events import EventBus
 from .engine.orchestrator import Orchestrator
@@ -28,22 +28,42 @@ def create_app() -> FastAPI:
     for role, agent_id in DEFAULT_ROLE_MAP.items():
         if role not in roles and registry.get_agent(agent_id):
             store.set_role(role, agent_id)
+    if not store.list_executor_pool() and registry.get_agent("hermes"):
+        store.add_to_executor_pool("hermes")
+    # Profiles depend on the runtime being present and the executor pool being
+    # established, but they never copy credentials into their own rows.
+    model_router.seed_builtin_profiles()
 
     events = EventBus()
     orch = Orchestrator(Dispatcher(lambda t, p: None), events)
     orch.disp.on_event = orch.handle_run_event
     orch.structured = StructuredOrchestrator(orch)
 
-    # 服务重启恢复：把中断的 run 标记为失败，运行中的 goal 重新触发 tick
+    # 服务重启恢复：进程已消失的 run 是“中断”而非普通执行失败。
     import time as _time
     for r in store.query("SELECT id FROM runs WHERE status IN ('running','stalled','queued')"):
         store.release_locks_for_run(r["id"])
+        store.revoke_run_mcp_grants(r["id"])
         store.update("runs", "id", r["id"], {
-            "status": "failed", "ended_at": _time.time(),
+            "status": "interrupted", "ended_at": _time.time(),
+            "interrupted_at": _time.time(), "failure_type": "service_interrupted",
             "result": "（服务重启，任务中断）",
         })
+    for grant in store.query(
+            "SELECT id FROM mcp_grants WHERE status = 'active'"):
+        store.revoke_mcp_grant(grant["id"])
     interrupted_goals = [g["id"] for g in store.query(
         "SELECT id FROM goals WHERE status = 'running'")]
+    structured_recovery = store.query(
+        "SELECT id, status FROM goals WHERE status IN "
+        "('planning','executing','implemented','verifying')")
+    for goal in structured_recovery:
+        if goal["status"] == "executing":
+            with store._conn() as conn:
+                conn.execute(
+                    "UPDATE steps SET status = 'pending' "
+                    "WHERE goal_id = ? AND status = 'running'",
+                    (goal["id"],))
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -51,6 +71,17 @@ def create_app() -> FastAPI:
         for gid in interrupted_goals:
             store.add_decision(gid, 0, "note", "服务重启，自动恢复调度")
             orch.schedule_tick(gid, "服务重启后恢复")
+        for item in structured_recovery:
+            gid, status = item["id"], item["status"]
+            store.add_decision(
+                gid, 0, "recovery",
+                f"服务重启：从 {status} 状态恢复，已清理失效 Run、MCP 授权和写锁。")
+            if status == "planning":
+                orch.structured.schedule_plan(gid)
+            elif status == "executing":
+                orch.structured.schedule_execution(gid)
+            else:
+                orch.structured.schedule_verification(gid)
         yield
         await orch.disp.shutdown()
 

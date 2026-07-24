@@ -514,16 +514,33 @@ class Orchestrator:
         return "json"
 
     async def _dispatch(self, goal: dict, role: str, title: str, prompt: str,
-                        parent_run_id: str | None, agent_id: str = "") -> dict | None:
+                        parent_run_id: str | None, agent_id: str = "",
+                        model_profile_id: str = "",
+                        selection_reason: str = "") -> dict | None:
         agent = None
+        profile = None
+        if model_profile_id:
+            from . import model_router
+            profile = store.get_model_profile(model_profile_id)
+            if (not profile or not profile.get("enabled")
+                    or role not in profile.get("roles", [])):
+                store.add_decision(
+                    goal["id"], 0, "error",
+                    f"模型配置未授权或不适用于 {role}：{model_profile_id}")
+                return None
+            agent = model_router.apply_to_agent(profile)
+            if not agent:
+                return None
+            agent_id = profile["agent_id"]
         if agent_id:
             # master 指定了具体执行 agent
-            agent = registry.get_agent(agent_id)
+            agent = agent or registry.get_agent(agent_id)
             if agent is None:
                 store.add_decision(goal["id"], 0, "error",
                                    f"指定的 agent_id 不存在：{agent_id}，dispatch 被跳过")
                 return None
-            role = "executor"
+            if not profile:
+                role = "executor"
         else:
             agent = self._resolve_agent(role)
             if agent is None:
@@ -543,6 +560,11 @@ class Orchestrator:
             "agent_id": agent["id"], "title": title, "prompt": prompt,
             "status": "queued", "created_at": time.time(),
             "parent_run_id": parent_run_id,
+            "provider": (profile or {}).get(
+                "provider", agent.get("provider", "")),
+            "model": (profile or {}).get("model", agent.get("model", "")),
+            "model_profile_id": model_profile_id,
+            "selection_reason": selection_reason,
         }
         store.insert("runs", run)
         from .mcp_policy import McpPolicy, UNREAL_SERVER

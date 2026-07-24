@@ -5,7 +5,7 @@ import asyncio
 from pathlib import Path
 
 from ..agents import adapter, registry
-from . import lifecycle, prompts, store
+from . import lifecycle, model_router, prompts, store
 
 COMPLEXITIES = {"simple", "normal", "risky", "complex"}
 RISKS = {"safe", "important", "destructive", "external"}
@@ -23,10 +23,23 @@ class StructuredOrchestrator:
     def schedule_execution(self, goal_id: str) -> None:
         self._schedule(self.execute(goal_id))
 
+    def schedule_verification(self, goal_id: str) -> None:
+        self._schedule(self.verify(goal_id))
+
     def _schedule(self, coroutine) -> None:
         task = asyncio.create_task(coroutine)
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
+
+    async def verify(self, goal_id: str) -> None:
+        lock = self._locks.setdefault(goal_id, asyncio.Lock())
+        async with lock:
+            goal = store.get("goals", "id", goal_id)
+            if not goal or goal["status"] not in ("implemented", "verifying"):
+                return
+            if goal["status"] == "verifying":
+                store.update("goals", "id", goal_id, {"status": "implemented"})
+            await lifecycle.VerificationEngine().verify_goal(goal_id)
 
     async def generate_plan(self, goal_id: str) -> None:
         lock = self._locks.setdefault(goal_id, asyncio.Lock())
@@ -38,7 +51,8 @@ class StructuredOrchestrator:
             parsed = None
             if master:
                 prompt = prompts.structured_plan_prompt(
-                    goal, self.orch._get_executor_pool_agents())
+                    goal, self.orch._get_executor_pool_agents(),
+                    model_router.prompt_catalog())
                 result = await self.orch._invoke_master(goal, prompt, 0)
                 parsed = prompts.parse_structured_plan(result)
             spec = self._normalize_plan(
@@ -126,11 +140,20 @@ class StructuredOrchestrator:
 
     async def _execute_step(self, goal: dict, step: dict) -> bool:
         max_attempts = max(1, int(goal.get("max_attempts") or 3))
-        excluded = set()
+        excluded_agents: set[str] = set()
+        excluded_profiles: set[str] = set()
+        requested_profile = step.get("model_profile_id", "")
         for attempt in range(int(step.get("attempts") or 0) + 1,
                              max_attempts + 1):
-            agent_id = step.get("agent_id") or self._choose_agent(
-                step["role"], excluded)
+            if step["role"] == "executor" or requested_profile:
+                profile, reason = model_router.choose(
+                    goal, step, requested_profile, excluded_profiles)
+            else:
+                profile, reason = None, ""
+            agent_id = (
+                profile["agent_id"] if profile else
+                step.get("agent_id") or self._choose_agent(
+                    step["role"], excluded_agents))
             if not agent_id:
                 store.add_decision(
                     goal["id"], 0, "error",
@@ -139,11 +162,14 @@ class StructuredOrchestrator:
             store.update("steps", "id", step["id"], {
                 "status": "running", "attempts": attempt,
                 "agent_id": agent_id,
+                "model_profile_id": profile["id"] if profile else "",
+                "selection_reason": reason,
             })
             prompt = self._step_prompt(goal, step)
             run = await self.orch._dispatch(
                 goal, step["role"], step["title"], prompt, None,
-                agent_id if step["role"] == "executor" else "")
+                agent_id if step["role"] == "executor" else "",
+                profile["id"] if profile else "", reason)
             if not run:
                 return False
             result = await self.orch.disp.wait(run["id"])
@@ -155,7 +181,10 @@ class StructuredOrchestrator:
                     store.add_verification(
                         goal["id"], step["id"], "reviewer",
                         "failed", output=result.get("result", ""))
-                    excluded.add(agent_id)
+                    reworked = await self._rework_after_review(
+                        goal, step, result.get("result", ""))
+                    if not reworked:
+                        return False
                     continue
                 store.update("steps", "id", step["id"], {
                     "status": "implemented",
@@ -169,13 +198,67 @@ class StructuredOrchestrator:
             error_type = adapter.get_adapter(agent).classify_error(
                 (result or {}).get("exit_code"),
                 (result or {}).get("result", ""))
-            excluded.add(agent_id)
+            if error_type == "auth_failed":
+                store.add_decision(
+                    goal["id"], 0, "error",
+                    f"{profile['name'] if profile else agent_id} 认证失败；"
+                    "已停止自动重试，请检查凭证配置。")
+                break
+            if error_type == "connection_failed" and attempt < max_attempts:
+                delay = min(2 ** (attempt - 1), 8)
+                store.add_decision(
+                    goal["id"], 0, "note",
+                    f"连接失败，{delay} 秒后有限重试当前模型配置。")
+                await asyncio.sleep(delay)
+            elif profile:
+                excluded_profiles.add(profile["id"])
+                fallback = model_router.fallback(
+                    profile, step["role"], excluded_profiles)
+                requested_profile = fallback["id"] if fallback else ""
+            else:
+                excluded_agents.add(agent_id)
             store.add_decision(
                 goal["id"], 0, "note",
                 f"步骤 {step['title']} 第 {attempt} 次失败：{error_type}；"
                 "将按预算尝试其他 Agent 或缩小重试。")
         store.update("steps", "id", step["id"], {"status": "failed"})
         return False
+
+    async def _rework_after_review(
+            self, goal: dict, reviewer_step: dict, feedback: str) -> bool:
+        plan = store.plan_detail(goal["id"])
+        previous = [
+            item for item in (plan or {}).get("steps", [])
+            if item["position"] < reviewer_step["position"]
+            and item["role"] == "executor"
+        ]
+        if not previous:
+            return False
+        target = previous[-1]
+        profile_id = target.get("model_profile_id", "")
+        reason = "Reviewer 未通过，返回原 Executor 定向修正"
+        prompt = (
+            self._step_prompt(goal, target)
+            + "\n\n【Reviewer 反馈】\n"
+            + adapter.cap_text(feedback, 6000)
+            + "\n请只修正上述问题，重新执行相关验证，并说明修正证据。")
+        store.update("steps", "id", target["id"], {"status": "running"})
+        run = await self.orch._dispatch(
+            goal, "executor", target["title"] + "（审查返工）",
+            prompt, None, target.get("agent_id", ""),
+            profile_id, reason)
+        if not run:
+            return False
+        result = await self.orch.disp.wait(run["id"])
+        passed = bool(result and result["status"] == "done")
+        store.update("steps", "id", target["id"], {
+            "status": "implemented" if passed else "failed",
+        })
+        store.add_decision(
+            goal["id"], 0, "rework",
+            f"Reviewer 反馈已返回 {target['title']}；"
+            f"返工 {'完成' if passed else '失败'}。")
+        return passed
 
     def _choose_agent(self, role: str, excluded: set[str]) -> str:
         if role == "reviewer":
@@ -222,6 +305,8 @@ class StructuredOrchestrator:
                 "description": str(raw.get("description", ""))[:12000],
                 "role": role, "risk": risk,
                 "agent_id": str(raw.get("agent_id", "")),
+                "model_profile_id": str(raw.get("model_profile_id", "")),
+                "selection_reason": str(raw.get("selection_reason", ""))[:500],
                 "parallel_group": (
                     "" if self._is_unreal(goal)
                     else str(raw.get("parallel_group", ""))[:80]),
@@ -241,6 +326,7 @@ class StructuredOrchestrator:
                 "title": "独立审查",
                 "description": "审查实现是否满足需求、测试是否充分、diff 是否越界。",
                 "role": "reviewer", "risk": "safe", "agent_id": "",
+                "model_profile_id": "", "selection_reason": "",
                 "parallel_group": "", "allowed_paths": [],
                 "verification_commands": [], "acceptance_criteria": [],
             })
@@ -268,6 +354,7 @@ class StructuredOrchestrator:
             "role": "executor",
             "risk": "important" if risky else "safe",
             "agent_id": "", "parallel_group": "", "allowed_paths": [],
+            "model_profile_id": "", "selection_reason": "",
             "verification_commands": [],
             "acceptance_criteria": (
                 [{"type": "git_diff_scope"}]

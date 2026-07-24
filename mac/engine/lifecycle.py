@@ -11,14 +11,14 @@ TRANSITIONS = {
     "draft": {"planning", "cancelled"},
     "planning": {"awaiting_plan_approval", "blocked", "failed", "cancelled"},
     "awaiting_plan_approval": {"executing", "cancelled"},
-    "executing": {"implemented", "waiting_user", "paused", "blocked", "failed", "cancelled"},
-    "implemented": {"verifying", "waiting_user", "failed", "cancelled"},
+    "executing": {"implemented", "awaiting_plan_approval", "waiting_user", "paused", "blocked", "failed", "cancelled"},
+    "implemented": {"verifying", "awaiting_plan_approval", "waiting_user", "failed", "cancelled"},
     "verifying": {"verified", "implemented", "waiting_user", "failed", "cancelled"},
     "verified": {"awaiting_acceptance", "implemented", "cancelled"},
     "awaiting_acceptance": {"accepted", "implemented", "cancelled"},
     "waiting_user": {"executing", "verifying", "cancelled"},
     "paused": {"executing", "cancelled"},
-    "blocked": {"executing", "cancelled"},
+    "blocked": {"executing", "awaiting_plan_approval", "cancelled"},
 }
 
 

@@ -470,7 +470,10 @@ function renderV2(d) {
       `<p>${escapeHtml(d.plan.summary || "")}</p>` +
       (d.plan.steps || []).map((step) =>
         `<div class="plan-step"><span>${step.position}. ${escapeHtml(step.title)}</span>` +
-        `<span class="badge ${escapeHtml(step.status)}">${escapeHtml(step.role)} · ${escapeHtml(step.risk)} · ${escapeHtml(step.status)}</span></div>`
+        `<span class="badge ${escapeHtml(step.status)}">${escapeHtml(step.role)} · ${escapeHtml(step.risk)} · ${escapeHtml(step.status)}</span>` +
+        (step.model_profile_id
+          ? `<small>${escapeHtml(step.model_profile_id)} · ${escapeHtml(step.selection_reason || "")}</small>`
+          : "") + `</div>`
       ).join("");
   } else {
     planView.innerHTML = g.status === "planning"
@@ -570,8 +573,10 @@ function renderRuns(runs) {
     const card = document.createElement("div");
     card.className = "run-card";
     const tk = r.tokens_total ? `${r.tokens_total.toLocaleString()} tok${r.tokens_estimated ? "~" : ""}` : "";
+    const deployment = [r.provider, r.model].filter(Boolean).join(" / ");
     card.innerHTML = `<div class="head">
       <span class="role">${r.role}</span><span>${escapeHtml(r.title)}</span>
+      ${deployment ? `<span class="tk">${escapeHtml(deployment)}</span>` : ""}
       <span class="badge ${r.status}">${r.status}</span><span class="tk">${tk}</span></div>
       <div class="log">加载中…</div>`;
     const head = card.querySelector(".head");

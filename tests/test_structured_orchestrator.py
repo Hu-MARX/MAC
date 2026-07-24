@@ -13,6 +13,20 @@ class FakeDispatcher:
         }
 
 
+class SequenceDispatcher:
+    def __init__(self):
+        self.results = [
+            {"status": "done", "result": "实现完成", "exit_code": 0},
+            {"status": "done", "result": "MAC_REVIEW: FAIL\n缺少边界检查",
+             "exit_code": 0},
+            {"status": "done", "result": "已补充边界检查", "exit_code": 0},
+            {"status": "done", "result": "MAC_REVIEW: PASS", "exit_code": 0},
+        ]
+
+    async def wait(self, run_id):
+        return {"id": run_id, **self.results.pop(0)}
+
+
 class FakeOrchestrator:
     def __init__(self, plan_output):
         self.plan_output = plan_output
@@ -34,9 +48,11 @@ class FakeOrchestrator:
         }
         return mapping.get(role)
 
-    async def _dispatch(self, goal, role, title, prompt, parent, agent_id=""):
+    async def _dispatch(self, goal, role, title, prompt, parent, agent_id="",
+                        model_profile_id="", selection_reason=""):
         run_id = f"run_{len(self.dispatched) + 1}"
-        self.dispatched.append((role, title, agent_id, prompt))
+        self.dispatched.append(
+            (role, title, agent_id, prompt, model_profile_id, selection_reason))
         return {"id": run_id}
 
 
@@ -88,3 +104,23 @@ def test_approved_plan_executes_and_enters_acceptance(tmp_path):
         item for item in store.verifications_of_goal("g_struct")
         if item["criterion_type"] == "reviewer"]
     assert reviewer[0]["status"] == "passed"
+
+
+def test_reviewer_failure_returns_feedback_to_executor(tmp_path):
+    insert_goal(tmp_path)
+    fake = FakeOrchestrator("""{"summary":"完成","complexity":"risky","steps":[
+      {"title":"实现","description":"实现需求","role":"executor","risk":"safe"},
+      {"title":"审查","description":"检查实现","role":"reviewer","risk":"safe"}
+    ]}""")
+    fake.disp = SequenceDispatcher()
+    runner = StructuredOrchestrator(fake)
+    asyncio.run(runner.generate_plan("g_struct"))
+    approval = store.approvals_of_goal("g_struct")[0]
+    lifecycle.approve_plan("g_struct", approval["id"])
+
+    asyncio.run(runner.execute("g_struct"))
+
+    assert [item[0] for item in fake.dispatched] == [
+        "executor", "reviewer", "executor", "reviewer"]
+    assert "Reviewer 反馈" in fake.dispatched[2][3]
+    assert store.get("goals", "id", "g_struct")["status"] == "awaiting_acceptance"

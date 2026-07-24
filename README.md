@@ -33,14 +33,27 @@ run.bat          # Windows 双击 / 或 .venv\Scripts\python.exe -m mac.main
 bin\macctl.bat create "修复登录问题" --project F:\MyProject
 bin\macctl.bat status <goal_id>
 bin\macctl.bat plan <goal_id> plan.json
+bin\macctl.bat revise-plan <goal_id> revised-plan.json
 bin\macctl.bat approve <goal_id> <approval_id>
 bin\macctl.bat implemented <goal_id>
 bin\macctl.bat verify <goal_id>
 bin\macctl.bat accept <goal_id>
 bin\macctl.bat agents
+bin\macctl.bat models
 ```
 
 `plan.json` 格式为 `{"summary":"...","steps":[{"title":"..."}]}`。
+
+### 模型路由
+
+MAC 将 Agent Runtime 与供应商/模型部署分开。内置 Hermes 模型配置为：
+
+- `hermes-ark-glm52`：火山方舟 GLM 5.2，编程能力强，复杂、重要和审查步骤优先。
+- `hermes-ark-minimax-m3`：火山方舟 MiniMax M3，成本低，简单、安全和成本优先步骤优先。
+
+Master 只能从已登记且已授权的 `model_profile_id` 中选择，不能临时注入
+Endpoint 或凭证。Run 会冻结实际 provider、model、选型理由与失败分类；模型不可用
+或额度不足时按回退链切换，认证失败会停止并要求修复配置。
 
 ## Agent 协议与 MCP
 
@@ -59,7 +72,8 @@ bin\macctl.bat agents
 - `mac/task_gateway.py` — 提供给 Agent 的任务级受控 MCP 网关
 - `mac/engine/mcp_policy.py` — MCP 授权、审计、资源范围和 UE 单写锁
 - `mac/engine/lifecycle.py` — 计划审批、结构化状态机与证据验证
-- `mac/engine/structured.py` — Master 计划生成、复杂度路由、步骤执行、Reviewer 和失败换 Agent
+- `mac/engine/structured.py` — Master 计划生成、复杂度路由、步骤执行、Reviewer 返工闭环和失败恢复
+- `mac/engine/model_router.py` — 已授权模型部署、质量/成本路由、调用快照和回退链
 - `mac/engine/budget.py` / `mode_policy.py` — 成本预算、并行上限和三种任务模式
 - `mac/cli.py` — 与 Web 共用 API 的结构化命令行
 - `mac/agents/` — Codex/Kimi/Hermes/OpenCode profile、统一 CLI 适配与模型目录发现
@@ -78,6 +92,10 @@ bin\macctl.bat agents
 应用启动时不会自动修改 Codex、Kimi、Hermes 或 OpenCode 的个人 MCP 配置。Unreal MCP 写操作必须持有任务级写授权和全局 UE 单写锁；工具和资源路径可按 Run 限制。
 
 现有 CLI 自动批准参数和 API Key 本地存储仍属于过渡实现，尚不能视为完整安全隔离。请勿在未审查策略的情况下用于生产环境或高权限外部系统。
+
+服务重启时，失去进程的 Run 会标为 `interrupted`，失效 MCP grant 和资源锁会被
+撤销；处于 planning/executing/verifying 的结构化任务会从持久化状态恢复，避免把
+服务中断混同为 Agent 实现失败。
 
 旧版自由 JSON 目标仍可只读查看并由兼容 API 恢复，但 Web 与 `macctl create`
 创建的新任务均走结构化生命周期。

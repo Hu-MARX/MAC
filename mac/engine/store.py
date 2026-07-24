@@ -7,7 +7,7 @@ from pathlib import Path
 
 from .. import config
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_meta (
@@ -82,6 +82,24 @@ CREATE TABLE IF NOT EXISTS executor_pool (
     agent_id TEXT PRIMARY KEY,
     added_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS model_profiles (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    agent_id TEXT NOT NULL,
+    provider TEXT NOT NULL DEFAULT '',
+    model TEXT NOT NULL DEFAULT '',
+    base_url TEXT NOT NULL DEFAULT '',
+    credential_agent_id TEXT NOT NULL DEFAULT '',
+    roles TEXT NOT NULL DEFAULT '["executor"]',
+    capabilities TEXT NOT NULL DEFAULT '[]',
+    quality_rank INTEGER NOT NULL DEFAULT 3,
+    cost_rank INTEGER NOT NULL DEFAULT 3,
+    context_window INTEGER NOT NULL DEFAULT 0,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    fallback_profile_id TEXT NOT NULL DEFAULT '',
+    description TEXT NOT NULL DEFAULT '',
+    created_at REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS user_actions (
     id TEXT PRIMARY KEY,
     goal_id TEXT NOT NULL,
@@ -155,6 +173,8 @@ CREATE TABLE IF NOT EXISTS steps (
     risk TEXT NOT NULL DEFAULT 'safe',
     role TEXT NOT NULL DEFAULT 'executor',
     agent_id TEXT NOT NULL DEFAULT '',
+    model_profile_id TEXT NOT NULL DEFAULT '',
+    selection_reason TEXT NOT NULL DEFAULT '',
     parallel_group TEXT NOT NULL DEFAULT '',
     status TEXT NOT NULL DEFAULT 'pending',
     acceptance_criteria TEXT NOT NULL DEFAULT '[]',
@@ -269,6 +289,30 @@ def _migrate(conn: sqlite3.Connection) -> None:
     if "parallel_group" not in steps_cols:
         conn.execute(
             "ALTER TABLE steps ADD COLUMN parallel_group TEXT NOT NULL DEFAULT ''")
+    for col, ddl in (
+        ("model_profile_id",
+         "ALTER TABLE steps ADD COLUMN model_profile_id TEXT NOT NULL DEFAULT ''"),
+        ("selection_reason",
+         "ALTER TABLE steps ADD COLUMN selection_reason TEXT NOT NULL DEFAULT ''"),
+    ):
+        if col not in steps_cols:
+            conn.execute(ddl)
+
+    runs_cols = cols("runs")
+    for col, ddl in (
+        ("provider",
+         "ALTER TABLE runs ADD COLUMN provider TEXT NOT NULL DEFAULT ''"),
+        ("model_profile_id",
+         "ALTER TABLE runs ADD COLUMN model_profile_id TEXT NOT NULL DEFAULT ''"),
+        ("selection_reason",
+         "ALTER TABLE runs ADD COLUMN selection_reason TEXT NOT NULL DEFAULT ''"),
+        ("failure_type",
+         "ALTER TABLE runs ADD COLUMN failure_type TEXT NOT NULL DEFAULT ''"),
+        ("interrupted_at",
+         "ALTER TABLE runs ADD COLUMN interrupted_at REAL"),
+    ):
+        if col not in runs_cols:
+            conn.execute(ddl)
 
     conn.execute(
         "INSERT INTO schema_meta (id, version, updated_at) VALUES (1, ?, ?) "
@@ -385,6 +429,64 @@ def add_to_executor_pool(agent_id: str) -> None:
 def remove_from_executor_pool(agent_id: str) -> None:
     with _conn() as conn:
         conn.execute("DELETE FROM executor_pool WHERE agent_id = ?", (agent_id,))
+
+
+# ---------- task-selectable model deployments ----------
+
+def upsert_model_profile(profile: dict) -> dict:
+    data = {
+        "id": profile["id"],
+        "name": profile["name"],
+        "agent_id": profile["agent_id"],
+        "provider": profile.get("provider", ""),
+        "model": profile.get("model", ""),
+        "base_url": profile.get("base_url", ""),
+        "credential_agent_id": profile.get("credential_agent_id", ""),
+        "roles": json.dumps(profile.get("roles", ["executor"]),
+                            ensure_ascii=False),
+        "capabilities": json.dumps(profile.get("capabilities", []),
+                                   ensure_ascii=False),
+        "quality_rank": int(profile.get("quality_rank", 3)),
+        "cost_rank": int(profile.get("cost_rank", 3)),
+        "context_window": int(profile.get("context_window", 0)),
+        "enabled": 1 if profile.get("enabled", True) else 0,
+        "fallback_profile_id": profile.get("fallback_profile_id", ""),
+        "description": profile.get("description", ""),
+        "created_at": profile.get("created_at", time.time()),
+    }
+    with _conn() as conn:
+        keys = list(data)
+        updates = ", ".join(
+            f"{key}=excluded.{key}" for key in keys
+            if key not in ("id", "created_at"))
+        conn.execute(
+            f"INSERT INTO model_profiles ({', '.join(keys)}) "
+            f"VALUES ({', '.join('?' for _ in keys)}) "
+            f"ON CONFLICT(id) DO UPDATE SET {updates}",
+            [data[key] for key in keys])
+    return get_model_profile(data["id"])
+
+
+def get_model_profile(profile_id: str) -> dict | None:
+    row = get("model_profiles", "id", profile_id)
+    if row:
+        row["roles"] = json.loads(row.get("roles") or "[]")
+        row["capabilities"] = json.loads(row.get("capabilities") or "[]")
+        row["enabled"] = bool(row.get("enabled"))
+    return row
+
+
+def list_model_profiles(enabled_only: bool = False) -> list[dict]:
+    sql = "SELECT * FROM model_profiles"
+    if enabled_only:
+        sql += " WHERE enabled = 1"
+    sql += " ORDER BY cost_rank, quality_rank DESC, created_at"
+    rows = query(sql)
+    for row in rows:
+        row["roles"] = json.loads(row.get("roles") or "[]")
+        row["capabilities"] = json.loads(row.get("capabilities") or "[]")
+        row["enabled"] = bool(row.get("enabled"))
+    return rows
 
 
 # ---------- user actions ----------
@@ -547,6 +649,8 @@ def create_plan(goal_id: str, summary: str, steps: list[dict],
             "risk": spec.get("risk", "safe"),
             "role": spec.get("role", "executor"),
             "agent_id": spec.get("agent_id", ""),
+            "model_profile_id": spec.get("model_profile_id", ""),
+            "selection_reason": spec.get("selection_reason", ""),
             "parallel_group": spec.get("parallel_group", ""),
             "status": "pending",
             "acceptance_criteria": json.dumps(
@@ -563,7 +667,9 @@ def create_plan(goal_id: str, summary: str, steps: list[dict],
 def plan_detail(goal_id: str, version: int | None = None) -> dict | None:
     if version is None:
         rows = query(
-            "SELECT * FROM plans WHERE goal_id = ? ORDER BY version DESC LIMIT 1",
+            "SELECT * FROM plans WHERE goal_id = ? "
+            "AND status NOT IN ('rejected','superseded') "
+            "ORDER BY version DESC LIMIT 1",
             (goal_id,))
     else:
         rows = query(
