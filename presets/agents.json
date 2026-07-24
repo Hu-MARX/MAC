@@ -1,0 +1,29 @@
+[
+  {
+    "id": "kimi",
+    "name": "Kimi Code",
+    "cli": "kimi",
+    "args": ["-p", "{prompt}"],
+    "env": {},
+    "format": "",
+    "notes": "one-shot 模式；-p 与 --auto/-y 互斥，不能加批准类参数"
+  },
+  {
+    "id": "hermes",
+    "name": "Hermes Agent",
+    "cli": "hermes",
+    "args": ["-z", "{prompt}", "--yolo", "--usage-file", "{usage}"],
+    "env": {},
+    "format": "hermes",
+    "notes": "one-shot 模式，stdout 只输出最终结果；--usage-file 上报 token 用量"
+  },
+  {
+    "id": "opencode",
+    "name": "OpenCode",
+    "cli": "opencode",
+    "args": ["run", "--format", "json"],
+    "env": {},
+    "format": "opencode",
+    "notes": "opencode run 非交互执行；--format json 事件流；prompt 经 stdin 传入（避免 cmd /c 转义破坏长 prompt）"
+  }
+]

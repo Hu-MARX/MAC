@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MAC — Multi-Agent Collaboration</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <h1>MAC <span class="sub">Multi-Agent Collaboration</span></h1>
+  <nav>
+    <button class="tab active" data-tab="goals">目标看板</button>
+    <button class="tab" data-tab="settings">Agent 设置</button>
+  </nav>
+  <span id="ws-status" class="ws-off">● 未连接</span>
+</header>
+
+<!-- ============ 目标看板 ============ -->
+<main id="tab-goals" class="tab-page active">
+  <div class="board">
+
+    <!-- 左侧：历史会话栏 -->
+    <aside id="sidebar-left">
+      <button id="btn-new-goal">＋ 新建目标</button>
+      <div id="new-goal-form" hidden>
+        <input id="goal-title" placeholder="目标标题（留空则由主 agent 自动总结）">
+        <textarea id="goal-brief" rows="3" placeholder="需求描述（写给主 agent 的背景）"></textarea>
+        <button id="btn-create-goal">创建并启动</button>
+      </div>
+      <div id="goal-list"></div>
+    </aside>
+
+    <!-- 中间：目标详情 -->
+    <section id="goal-detail">
+      <div id="goal-empty" class="muted">选择左侧历史目标，或新建一个目标</div>
+      <div id="goal-body" hidden>
+        <div class="goal-head">
+          <h2 id="gd-title"></h2>
+          <span id="gd-status" class="badge"></span>
+          <span id="gd-ticks" class="muted"></span>
+          <div class="controls">
+            <button data-act="interrupt" class="warn" title="中断当前正在执行的任务（可恢复）">⏸ 中断</button>
+            <button data-act="resume" title="恢复继续">▶ 继续</button>
+            <button data-act="nudge" title="让主 agent 立即检查一次局面">⟳ 检查</button>
+            <button data-act="stop" class="danger" title="终止整个目标（不可恢复）">⏹ 终止</button>
+          </div>
+        </div>
+        <p id="gd-brief" class="muted"></p>
+        <p id="gd-summary"></p>
+        <p id="gd-tokens" class="tokens"></p>
+
+        <h3>方案 plan.md</h3>
+        <pre id="gd-plan" class="plan"></pre>
+
+        <h3>任务 Runs</h3>
+        <div id="gd-runs"></div>
+
+        <h3>决策时间线</h3>
+        <div id="gd-timeline"></div>
+
+        <div class="intervene">
+          <input id="intervene-msg" placeholder="补充任务 / 纠偏 / 追加要求（发送给主 agent，立即生效）">
+          <button id="btn-intervene">发送</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 右侧：实时进展栏 -->
+    <aside id="sidebar-right">
+      <h3 class="side-title">实时进展</h3>
+      <div id="live-tokens" class="tokens"></div>
+      <div id="live-runs"></div>
+    </aside>
+  </div>
+</main>
+
+<!-- ============ Agent 设置 ============ -->
+<main id="tab-settings" class="tab-page">
+  <h2>角色绑定</h2>
+  <p class="muted">主 agent 和审查 agent 各绑定一个 CLI agent。执行 agent 通过下方「执行池」管理，可添加多个。</p>
+  <table id="role-table">
+    <thead><tr><th>角色</th><th>绑定 Agent</th></tr></thead>
+    <tbody></tbody>
+  </table>
+
+  <h2>执行 agent 池</h2>
+  <p class="muted">添加多个 agent 到执行池，主 agent 会根据任务难度自行选择合适的执行 agent。每个 agent 可配不同模型。</p>
+  <div class="pool-section">
+    <div id="pool-list"></div>
+    <div class="pool-add">
+      <label>从已注册 agent 中添加：</label>
+      <select id="pool-select"><option value="">-- 选择 agent --</option></select>
+      <button id="btn-pool-add">添加到池</button>
+    </div>
+  </div>
+
+  <h2>已注册 Agent</h2>
+  <p class="muted">点击「配置」展开：可为每个 agent 单独设置供应商、API Key、模型与思考强度。留空则用该 CLI 的默认配置。</p>
+  <div id="agent-cards"></div>
+
+  <h2>添加自定义 Agent</h2>
+  <div class="agent-form">
+    <input id="af-name" placeholder="名称，如 Claude Code">
+    <input id="af-cli" placeholder="CLI 命令，如 claude">
+    <input id="af-args" placeholder='参数模板（JSON 数组），如 ["-p","{prompt}"]'>
+    <button id="btn-add-agent">添加</button>
+  </div>
+  <p class="muted">参数模板占位符：<code>{prompt}</code> 任务指令、<code>{workspace}</code> 工作目录、<code>{usage}</code> token 用量输出文件路径。</p>
+</main>
+
+<script src="/static/app.js"></script>
+
+<!-- 用户操作请求弹窗 -->
+<div id="ua-modal" class="modal-overlay" hidden>
+  <div class="modal">
+    <div class="modal-head">
+      <span class="modal-icon">✋</span>
+      <h3 id="ua-title">需要您的操作</h3>
+      <button id="ua-close" class="ua-close" title="稍后处理（请求仍会保留在目标中）">×</button>
+    </div>
+    <div class="modal-body">
+      <p id="ua-instructions" class="ua-instructions"></p>
+      <textarea id="ua-response" rows="4" placeholder="操作完成后，在这里输入结果或说明（可选，会反馈给主 agent）"></textarea>
+    </div>
+    <div class="modal-actions">
+      <button id="ua-submit" class="primary">✓ 已完成</button>
+      <button id="ua-skip" class="warn">跳过（不反馈）</button>
+    </div>
+  </div>
+</div>
+</body>
+</html>

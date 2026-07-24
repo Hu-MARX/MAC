@@ -1,0 +1,197 @@
+"""Async subprocess dispatcher: spawn, log, stall-detect, kill agent runs."""
+import asyncio
+import os
+import time
+from pathlib import Path
+from typing import Awaitable, Callable
+
+from .. import config
+from ..agents import adapter, registry
+from ..engine import store
+
+OnEvent = Callable[[str, dict], Awaitable[None]]
+
+
+class Dispatcher:
+    def __init__(self, on_event: OnEvent, watchdog_interval: float = 5.0):
+        self.on_event = on_event          # async (event_type, payload)
+        self.procs: dict[str, asyncio.subprocess.Process] = {}
+        self.last_output: dict[str, float] = {}
+        self.watchdog_interval = watchdog_interval
+        self._watchdog: asyncio.Task | None = None
+
+    # ---------- lifecycle ----------
+
+    def start_watchdog(self) -> None:
+        if self._watchdog is None:
+            self._watchdog = asyncio.create_task(self._watchdog_loop())
+
+    async def shutdown(self) -> None:
+        if self._watchdog:
+            self._watchdog.cancel()
+            self._watchdog = None
+        for run_id in list(self.procs):
+            await self.stop(run_id)
+
+    # ---------- run control ----------
+
+    async def start(self, run: dict, agent: dict, workspace: Path) -> None:
+        usage_path = str(workspace / "logs" / f"{run['id']}.usage.json")
+        log_path = workspace / "logs" / f"{run['id']}.log"
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        env = dict(os.environ)
+        env.update(agent.get("env") or {})
+        # Windows 控制台默认 GBK，子进程输出中文易崩；强制 UTF-8
+        env.setdefault("PYTHONUTF8", "1")
+        env.setdefault("PYTHONIOENCODING", "utf-8")
+        argv = adapter.build_argv(agent, run["prompt"], str(workspace), usage_path, env)
+
+        try:
+            # 模板里没有 {prompt} 时，prompt 走 stdin（避免 cmd /c 转义破坏长文本）
+            via_stdin = "{prompt}" not in " ".join(agent["args"])
+            proc = await asyncio.create_subprocess_exec(
+                *argv,
+                cwd=str(workspace),
+                stdin=asyncio.subprocess.PIPE if via_stdin else None,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.STDOUT,
+                env=env,
+            )
+            if via_stdin:
+                assert proc.stdin is not None
+                proc.stdin.write(run["prompt"].encode("utf-8"))
+                await proc.stdin.drain()
+                proc.stdin.close()
+        except Exception as e:
+            store.update("runs", "id", run["id"], {
+                "status": "failed", "ended_at": time.time(),
+                "log_path": str(log_path),
+                "result": f"启动失败：{e}",
+            })
+            await self.on_event("run_finished", {
+                "run_id": run["id"], "goal_id": run["goal_id"],
+                "role": run["role"], "status": "failed", "exit_code": None,
+            })
+            return
+        now = time.time()
+        self.procs[run["id"]] = proc
+        self.last_output[run["id"]] = now
+        store.update("runs", "id", run["id"], {
+            "status": "running", "pid": proc.pid,
+            "started_at": now, "last_output_at": now,
+            "log_path": str(log_path),
+        })
+        await self.on_event("run_started", {"run_id": run["id"], "goal_id": run["goal_id"],
+                                            "role": run["role"], "title": run["title"]})
+        asyncio.create_task(self._pump(run["id"], proc, log_path))
+
+    async def wait(self, run_id: str) -> dict:
+        """Block until the run reaches a terminal state; return the run row."""
+        proc = self.procs.get(run_id)
+        if proc is not None:
+            await proc.wait()
+        # _pump finalizes the row; poll briefly for it
+        for _ in range(100):
+            row = store.get("runs", "id", run_id)
+            if row and row["status"] in ("done", "failed", "stopped"):
+                return row
+            await asyncio.sleep(0.1)
+        return store.get("runs", "id", run_id)
+
+    async def stop(self, run_id: str) -> None:
+        proc = self.procs.get(run_id)
+        row = store.get("runs", "id", run_id)
+        if proc is not None and proc.returncode is None:
+            try:
+                if os.name == "nt":
+                    await asyncio.create_subprocess_exec(
+                        "taskkill", "/T", "/F", "/PID", str(proc.pid),
+                        stdout=asyncio.subprocess.DEVNULL,
+                        stderr=asyncio.subprocess.DEVNULL,
+                    )
+                else:
+                    proc.kill()
+            except ProcessLookupError:
+                pass
+        if row and row["status"] in ("queued", "running", "stalled"):
+            store.update("runs", "id", run_id,
+                         {"status": "stopped", "ended_at": time.time()})
+        await self.on_event("run_stopped", {"run_id": run_id,
+                                            "goal_id": row["goal_id"] if row else None})
+
+    # ---------- internals ----------
+
+    async def _pump(self, run_id: str, proc, log_path: Path) -> None:
+        assert proc.stdout is not None
+        with open(log_path, "ab") as logf:
+            while True:
+                chunk = await proc.stdout.read(4096)
+                if not chunk:
+                    break
+                logf.write(chunk)
+                logf.flush()
+                self.last_output[run_id] = time.time()
+                row = store.get("runs", "id", run_id)
+                if row and row["status"] == "stalled":
+                    store.update("runs", "id", run_id, {"status": "running"})
+                await self.on_event("run_log", {
+                    "run_id": run_id,
+                    "goal_id": row["goal_id"] if row else None,
+                    "chunk": chunk.decode("utf-8", errors="replace"),
+                })
+        rc = await proc.wait()
+        self._finalize(run_id, rc)
+
+    def _finalize(self, run_id: str, rc: int) -> None:
+        row = store.get("runs", "id", run_id)
+        if not row or row["status"] == "stopped":
+            return
+        log_text = ""
+        if row["log_path"] and Path(row["log_path"]).exists():
+            log_text = adapter.strip_ansi(
+                Path(row["log_path"]).read_text(encoding="utf-8", errors="replace"))
+        agent = registry.get_agent(row["agent_id"]) or {"format": ""}
+        usage_path = str(Path(row["log_path"]).with_suffix(".usage.json")) \
+            if row["log_path"] else ""
+        result, usage = adapter.parse_run_output(agent, log_text, usage_path)
+        status = "done" if rc == 0 else "failed"
+        store.update("runs", "id", run_id, {
+            "status": status, "exit_code": rc, "ended_at": time.time(),
+            "result": result,
+            "tokens_input": usage["input"], "tokens_output": usage["output"],
+            "tokens_total": usage["total"],
+            "tokens_estimated": 1 if usage["estimated"] else 0,
+            "model": usage.get("model", ""), "cost": usage.get("cost"),
+        })
+        self.procs.pop(run_id, None)
+        asyncio.create_task(self.on_event("run_finished", {
+            "run_id": run_id, "goal_id": row["goal_id"], "role": row["role"],
+            "status": status, "exit_code": rc,
+        }))
+
+    async def _watchdog_loop(self) -> None:
+        while True:
+            await asyncio.sleep(self.watchdog_interval)
+            now = time.time()
+            for run_id, last in list(self.last_output.items()):
+                if run_id not in self.procs:
+                    self.last_output.pop(run_id, None)
+                    continue
+                row = store.get("runs", "id", run_id)
+                if not row or row["status"] not in ("running", "stalled"):
+                    continue
+                # 心跳：让前端在无输出时也能展示"还在跑"
+                await self.on_event("run_heartbeat", {
+                    "run_id": run_id, "goal_id": row["goal_id"],
+                    "status": row["status"],
+                    "elapsed": round(now - (row["started_at"] or now)),
+                    "since_output": round(now - last),
+                })
+                if (config.STALL_SECONDS > 0
+                        and now - last > config.STALL_SECONDS
+                        and row["status"] == "running"):
+                    store.update("runs", "id", run_id, {"status": "stalled"})
+                    await self.on_event("run_stalled", {
+                        "run_id": run_id, "goal_id": row["goal_id"],
+                        "role": row["role"],
+                    })
