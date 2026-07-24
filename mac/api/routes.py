@@ -820,9 +820,14 @@ def _structured_goal_detail(goal_id: str) -> dict:
     from ..engine.budget import snapshot
     goal = store.get("goals", "id", goal_id)
     goal["baseline"] = json.loads(goal.get("baseline") or "{}")
+    runs = store.runs_of_goal(goal_id)
+    for run in runs:
+        run.pop("prompt", None)
+        run["result"] = (run.get("result") or "")[:2000]
     return {
         "goal": goal,
         "plan": store.plan_detail(goal_id),
+        "runs": runs,
         "approvals": store.approvals_of_goal(goal_id),
         "verifications": store.verifications_of_goal(goal_id),
         "budget": snapshot(goal_id).__dict__,

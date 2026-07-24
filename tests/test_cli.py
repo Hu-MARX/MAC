@@ -1,6 +1,19 @@
 import json
+import io
+import sys
 
 from mac import cli
+
+
+def test_cli_main_forces_utf8_for_unicode_results(monkeypatch):
+    buffer = io.BytesIO()
+    stdout = io.TextIOWrapper(buffer, encoding="ascii", errors="strict")
+    monkeypatch.setattr(sys, "stdout", stdout)
+    monkeypatch.setattr(cli, "execute", lambda _args: {"review": "✓ 通过"})
+
+    assert cli.main(["models"]) == 0
+    stdout.flush()
+    assert "✓ 通过" in buffer.getvalue().decode("utf-8")
 
 
 def test_create_command_uses_safe_structured_defaults(monkeypatch):

@@ -3,6 +3,7 @@ import asyncio
 import hashlib
 import json
 from pathlib import Path
+import sys
 
 from . import store
 
@@ -203,9 +204,12 @@ class VerificationEngine:
                 output="验证命令必须是非空字符串数组")
             return "failed"
         workspace = Path(goal["workspace"]).resolve()
+        resolved_argv = list(argv)
+        if resolved_argv[0].lower() in ("python", "python3", "python.exe"):
+            resolved_argv[0] = sys.executable
         try:
             proc = await asyncio.create_subprocess_exec(
-                *argv, cwd=str(workspace),
+                *resolved_argv, cwd=str(workspace),
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.STDOUT)
             output, _ = await asyncio.wait_for(
@@ -228,25 +232,53 @@ class VerificationEngine:
 
     async def _git_diff_scope(self, goal: dict, step: dict,
                               criterion: dict) -> str:
-        allowed = tuple(
+        allowed_value = (
             criterion.get("allowed_paths") or step["allowed_paths"])
+        if not allowed_value and criterion.get("path"):
+            allowed_value = [
+                item.strip()
+                for item in str(criterion["path"]).split(",")
+                if item.strip()]
+        if isinstance(allowed_value, str):
+            allowed_value = [allowed_value]
+        allowed = tuple(
+            str(prefix).strip().replace("\\", "/").rstrip("/")
+            for prefix in allowed_value
+            if str(prefix).strip())
         workspace = Path(goal["workspace"]).resolve()
         proc = await asyncio.create_subprocess_exec(
-            "git", "diff", "--name-only", "HEAD",
+            "git", "status", "--porcelain=v1", "--untracked-files=all",
             cwd=str(workspace), stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT)
         output, _ = await proc.communicate()
         text = output.decode("utf-8", errors="replace")
-        files = [line.strip().replace("\\", "/")
-                 for line in text.splitlines() if line.strip()]
+        files = []
+        ignored_system_files = []
+        for line in text.splitlines():
+            if len(line) < 4:
+                continue
+            path = line[3:].strip().strip('"').replace("\\", "/")
+            if " -> " in path:
+                path = path.split(" -> ", 1)[1]
+            if path.startswith("logs/"):
+                ignored_system_files.append(path)
+            elif path:
+                files.append(path)
         outside = [
             path for path in files
-            if allowed and not any(path.startswith(prefix) for prefix in allowed)]
+            if allowed and not any(
+                prefix in ("", ".")
+                or path == prefix
+                or path.startswith(f"{prefix}/")
+                for prefix in allowed)]
         passed = proc.returncode == 0 and not outside
         store.add_verification(
             goal["id"], step["id"], "git_diff_scope",
             "passed" if passed else "failed",
-            command='["git","diff","--name-only","HEAD"]',
+            command='["git","status","--porcelain=v1","--untracked-files=all"]',
             cwd=str(workspace), exit_code=proc.returncode, output=text,
-            evidence={"files": files, "outside_scope": outside})
+            evidence={
+                "files": files, "outside_scope": outside,
+                "ignored_system_files": ignored_system_files,
+            })
         return "passed" if passed else "failed"

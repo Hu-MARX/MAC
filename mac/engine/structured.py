@@ -373,11 +373,22 @@ class StructuredOrchestrator:
     def _commands(value) -> list[list[str]]:
         if not isinstance(value, list):
             return []
-        return [
-            [str(part) for part in command]
-            for command in value
-            if isinstance(command, list) and command
-        ]
+        commands = []
+        for command in value:
+            if not isinstance(command, list) or not command:
+                continue
+            normalized = []
+            for index, part in enumerate(command):
+                text = str(part)
+                # Master models occasionally combine Python's module switch
+                # and its arguments into one array item. Expand this one
+                # unambiguous argv form without invoking a shell.
+                if index > 0 and text.startswith("-m "):
+                    normalized.extend(text.split())
+                else:
+                    normalized.append(text)
+            commands.append(normalized)
+        return commands
 
     @staticmethod
     def _is_unreal(goal: dict) -> bool:

@@ -196,6 +196,11 @@ STRUCTURED_PLAN_PROTOCOL = """\
 - risky：executor 后必须有 reviewer。
 - complex：可拆成多个 executor，最后必须有 reviewer。
 - Unreal Editor 写入步骤禁止并行；PIE/视觉验收写为人工验收条件。
+- verification_commands 必须是严格 argv 数组，每个参数单独一项。例如
+  ["python","-m","pytest","-q"]，禁止写成 ["python","-m pytest -q"]。
+- 能用 verification_commands 自动验证的测试、编译和静态检查，不得再添加
+  manual 验收；manual 只用于确实需要用户观察或操作的事项。
+- reviewer 只能审查并报告 PASS/FAIL，不得在 reviewer 步骤中修改文件。
 - 不得建议 push、merge、覆盖用户改动。Git 项目只在已提供的任务工作区操作。
 """
 

@@ -45,6 +45,8 @@ bin\macctl.bat test-model hermes-ark-minimax-m3
 ```
 
 `plan.json` 格式为 `{"summary":"...","steps":[{"title":"..."}]}`。
+`status` 与 Web 任务详情会公开每次 Run 冻结的 provider、model、模型配置和选型理由，
+并返回验证证据；CLI 输出统一使用 UTF-8。
 
 ### 模型路由
 
@@ -94,6 +96,8 @@ Endpoint 或凭证。Run 会冻结实际 provider、model、选型理由与失�
 ## 安全说明
 
 应用启动时不会自动修改 Codex、Kimi、Hermes 或 OpenCode 的个人 MCP 配置。Unreal MCP 写操作必须持有任务级写授权和全局 UE 单写锁；工具和资源路径可按 Run 限制。
+Git 范围验证同时检查已跟踪改动与未跟踪文件，并按路径边界限制在计划批准的
+`allowed_paths` 内；MAC 自己生成的 `logs/` 会单独记录为系统文件。
 
 现有 CLI 自动批准参数和 API Key 本地存储仍属于过渡实现，尚不能视为完整安全隔离。请勿在未审查策略的情况下用于生产环境或高权限外部系统。
 
