@@ -80,6 +80,13 @@ def check_before_start(goal_id: str, run_id: str = "") -> BudgetSnapshot:
     return snap
 
 
+def run_outcome(run: dict, tokens: int) -> str:
+    limit = int(run.get("token_budget") or 0)
+    if limit and tokens >= limit:
+        return "run_soft_limit_exceeded"
+    return "within_budget"
+
+
 def enforce_after_run(goal_id: str) -> str | None:
     goal = store.get("goals", "id", goal_id)
     if not goal:

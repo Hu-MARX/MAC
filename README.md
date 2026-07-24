@@ -59,6 +59,10 @@ MAC 将 Agent Runtime 与供应商/模型部署分开。内置 Hermes 模型配�
 Master 只能从已登记且已授权的 `model_profile_id` 中选择，不能临时注入
 Endpoint 或凭证。Run 会冻结实际 provider、model、选型理由与失败分类；模型不可用
 或额度不足时按回退链切换，认证失败会停止并要求修复配置。
+结构化 Master 本身也走同一模型路由：平衡模式的普通规划优先低成本配置，明显涉及
+安全、迁移、架构、发布或 Unreal 的规划优先高质量配置；同分配置优先当前角色绑定的
+Agent。每个 Run 还会冻结角色软 Token 上限，超出时记录
+`run_soft_limit_exceeded`，任务总预算仍是停止后续调用的硬上限。
 `test-model` 使用与正式 Run 相同的短生命周期隔离环境执行最小推理探针，不授予
 写权限，也不会修改 Agent 的个人 MCP 配置。
 

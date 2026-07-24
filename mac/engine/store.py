@@ -7,7 +7,7 @@ from pathlib import Path
 
 from .. import config
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_meta (
@@ -67,6 +67,7 @@ CREATE TABLE IF NOT EXISTS runs (
     prompt_chars INTEGER NOT NULL DEFAULT 0,
     context_chars INTEGER NOT NULL DEFAULT 0,
     max_turns INTEGER NOT NULL DEFAULT 0,
+    token_budget INTEGER NOT NULL DEFAULT 0,
     tool_profile TEXT NOT NULL DEFAULT '',
     budget_outcome TEXT NOT NULL DEFAULT '',
     context_meta TEXT NOT NULL DEFAULT '{}',
@@ -275,6 +276,8 @@ def _migrate(conn: sqlite3.Connection) -> None:
          "ALTER TABLE runs ADD COLUMN context_chars INTEGER NOT NULL DEFAULT 0"),
         ("max_turns",
          "ALTER TABLE runs ADD COLUMN max_turns INTEGER NOT NULL DEFAULT 0"),
+        ("token_budget",
+         "ALTER TABLE runs ADD COLUMN token_budget INTEGER NOT NULL DEFAULT 0"),
         ("tool_profile",
          "ALTER TABLE runs ADD COLUMN tool_profile TEXT NOT NULL DEFAULT ''"),
         ("budget_outcome",

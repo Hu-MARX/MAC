@@ -388,25 +388,18 @@ class Orchestrator:
                 result.append(agent)
         return result
 
-    async def _invoke_master(self, goal: dict, prompt: str, tick_no: int) -> str:
-        agent = self._resolve_agent("master")
-        if agent is None:
-            await self._fail_goal(goal, "未配置 master 角色的 agent")
+    async def _invoke_master(
+            self, goal: dict, prompt: str, tick_no: int,
+            model_profile_id: str = "", selection_reason: str = "",
+            risk: str = "safe") -> str:
+        run = await self._dispatch(
+            goal, "master", f"master tick #{tick_no}", prompt, None,
+            model_profile_id=model_profile_id,
+            selection_reason=selection_reason, risk=risk)
+        if not run:
+            if not self._resolve_agent("master") and not model_profile_id:
+                await self._fail_goal(goal, "未配置 master 角色的 agent")
             return ""
-        from .run_policy import prepare_run
-        run = {
-            "id": store.new_id("run"), "goal_id": goal["id"], "role": "master",
-            "agent_id": agent["id"], "title": f"master tick #{tick_no}",
-            "prompt": prompt, "status": "queued", "created_at": time.time(),
-            "parent_run_id": None,
-            **prepare_run(goal, "master").evidence(prompt),
-        }
-        store.insert("runs", run)
-        from .mcp_policy import McpPolicy, UNREAL_SERVER
-        _, token = McpPolicy().issue_grant(
-            goal["id"], run["id"], UNREAL_SERVER, "read")
-        await self.disp.start(
-            run, agent, Path(goal["workspace"]), mcp_token=token)
         try:
             row = await asyncio.wait_for(self.disp.wait(run["id"]),
                                          timeout=config.MASTER_TIMEOUT)

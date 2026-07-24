@@ -53,6 +53,20 @@ def test_public_api_exposes_complete_orchestration_evidence(tmp_path):
             await client.put(
                 f"/api/roles/reviewer", json={"agent_id": reviewer_id})
             await client.post(f"/api/executor-pool/{executor_id}")
+            for profile_id, quality, cost in (
+                    ("fake-master-cheap", 3, 1),
+                    ("fake-master-strong", 5, 3)):
+                master_profile = await client.put(
+                    f"/api/model-profiles/{profile_id}", json={
+                        "name": profile_id,
+                        "agent_id": master_id,
+                        "provider": "fake-provider",
+                        "model": profile_id,
+                        "roles": ["master"],
+                        "quality_rank": quality,
+                        "cost_rank": cost,
+                    })
+                assert master_profile.status_code == 200
             profile = await client.put(
                 "/api/model-profiles/fake-code-profile", json={
                     "name": "Fake Code Profile",
@@ -82,7 +96,12 @@ def test_public_api_exposes_complete_orchestration_evidence(tmp_path):
                     await client.get(f"/api/v2/goals/{goal_id}")).json()
                 if detail["goal"]["status"] == "awaiting_plan_approval":
                     break
-            assert detail["goal"]["status"] == "awaiting_plan_approval"
+            assert detail["goal"]["status"] == "awaiting_plan_approval", (
+                json.dumps({
+                    "v2": detail,
+                    "legacy": (
+                        await client.get(f"/api/goals/{goal_id}")).json(),
+                }, ensure_ascii=False, indent=2))
             approval = next(
                 item for item in detail["approvals"]
                 if item["kind"] == "plan" and item["status"] == "pending")
@@ -117,6 +136,11 @@ def test_public_api_exposes_complete_orchestration_evidence(tmp_path):
                     "v2": detail, "legacy": public_debug,
                 }, ensure_ascii=False, indent=2))
             assert detail["runs"]
+            master_run = next(
+                run for run in detail["runs"] if run["role"] == "master")
+            assert master_run["model_profile_id"] == "fake-master-cheap"
+            assert "低成本" in master_run["selection_reason"]
+            assert master_run["token_budget"] == 20_000
             executor_run = next(
                 run for run in detail["runs"] if run["role"] == "executor")
             assert executor_run["provider"] == "fake-provider"
@@ -128,12 +152,14 @@ def test_public_api_exposes_complete_orchestration_evidence(tmp_path):
             assert executor_run["prompt_chars"] > 0
             assert 0 < executor_run["context_chars"] <= executor_run["prompt_chars"]
             assert executor_run["max_turns"] == 16
+            assert executor_run["token_budget"] == 50_000
             assert executor_run["tool_profile"] == "executor-write"
             assert executor_run["budget_outcome"] == "within_budget"
             assert executor_run["context_meta"]["version"] == 2
             assert executor_run["context_meta"]["role"] == "executor"
             reviewer_run = next(
                 run for run in detail["runs"] if run["role"] == "reviewer")
+            assert reviewer_run["token_budget"] == 25_000
             assert reviewer_run["context_meta"]["role"] == "reviewer"
             assert "git_diff" in reviewer_run["context_meta"]["included"]
             assert "untracked_files" in reviewer_run["context_meta"]["included"]

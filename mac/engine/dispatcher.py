@@ -228,6 +228,7 @@ class Dispatcher:
                 row["goal_id"], 0, "note",
                 f"Run {run_id} 失败分类：{error_type}。"
                 "Master 应判断换 Agent/供应商、缩小任务或停止重试。")
+        from .budget import run_outcome
         store.update("runs", "id", run_id, {
             "status": status, "exit_code": rc, "ended_at": time.time(),
             "result": result,
@@ -238,7 +239,8 @@ class Dispatcher:
             "model": usage.get("model") or row.get("model", ""),
             "cost": usage.get("cost"), "failure_type": error_type,
             "budget_outcome": (
-                "within_budget" if status == "done" else "run_failed"),
+                run_outcome(row, usage["total"])
+                if status == "done" else "run_failed"),
         })
         from .budget import enforce_after_run
         budget_reason = enforce_after_run(row["goal_id"])

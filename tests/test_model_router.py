@@ -1,5 +1,5 @@
 from mac.agents import registry
-from mac.engine import model_router, store
+from mac.engine import model_router, run_policy, store
 
 
 def _setup_hermes():
@@ -24,6 +24,21 @@ def test_balanced_routes_important_work_to_glm_coding_profile():
     goal = {"cost_profile": "balanced"}
     step = {"role": "executor", "risk": "important"}
     profile, reason = model_router.choose(goal, step)
+    assert profile["id"] == "hermes-ark-glm52"
+    assert "编程质量" in reason
+
+
+def test_high_risk_master_planning_uses_strong_profile():
+    _setup_hermes()
+    goal = {
+        "title": "Unreal migration",
+        "brief": "迁移蓝图并修改项目设置",
+        "cost_profile": "balanced",
+    }
+    risk = run_policy.planning_risk(goal)
+    profile, reason = model_router.choose(
+        goal, {"role": "master", "risk": risk})
+    assert risk == "important"
     assert profile["id"] == "hermes-ark-glm52"
     assert "编程质量" in reason
 

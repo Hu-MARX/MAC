@@ -6,7 +6,7 @@ from pathlib import Path
 
 from ..agents import adapter, registry
 from . import context_pack, lifecycle, model_router, prompts, store
-from .run_policy import prepare_run
+from .run_policy import planning_risk, prepare_run
 
 COMPLEXITIES = {"simple", "normal", "risky", "complex"}
 RISKS = {"safe", "important", "destructive", "external"}
@@ -54,7 +54,12 @@ class StructuredOrchestrator:
                 prompt = prompts.structured_plan_prompt(
                     goal, self.orch._get_executor_pool_agents(),
                     model_router.prompt_catalog())
-                result = await self.orch._invoke_master(goal, prompt, 0)
+                risk = planning_risk(goal)
+                profile, reason = model_router.choose(
+                    goal, {"role": "master", "risk": risk})
+                result = await self.orch._invoke_master(
+                    goal, prompt, 0,
+                    profile["id"] if profile else "", reason, risk)
                 parsed = prompts.parse_structured_plan(result)
             spec = self._normalize_plan(
                 goal, parsed or self._fallback_plan(goal))
@@ -126,6 +131,8 @@ class StructuredOrchestrator:
 
                 results = await asyncio.gather(
                     *(run_step(item) for item in group))
+                if store.get("goals", "id", goal_id)["status"] == "paused":
+                    return
                 if not all(results):
                     lifecycle.transition(goal_id, "blocked")
                     return

@@ -35,7 +35,9 @@ class FakeOrchestrator:
         self.disp = FakeDispatcher()
         self.dispatched = []
 
-    async def _invoke_master(self, goal, prompt, tick):
+    async def _invoke_master(
+            self, goal, prompt, tick, model_profile_id="",
+            selection_reason="", risk="safe"):
         assert "复杂度路由" in prompt
         return self.plan_output
 

@@ -84,24 +84,34 @@ def choose(goal: dict, step: dict, requested_id: str = "",
     if not available:
         return None, ""
     preference = goal.get("cost_profile") or "balanced"
+    bound_agent = store.get_roles().get(role, "")
+
+    def low_cost_key(profile):
+        return (
+            profile["cost_rank"], -profile["quality_rank"],
+            0 if profile["agent_id"] == bound_agent else 1,
+        )
+
+    def high_quality_key(profile):
+        return (
+            profile["quality_rank"], -profile["cost_rank"],
+            1 if profile["agent_id"] == bound_agent else 0,
+        )
+
     if preference == "cost":
-        selected = min(
-            available, key=lambda p: (p["cost_rank"], -p["quality_rank"]))
+        selected = min(available, key=low_cost_key)
         return selected, "成本优先策略选择最低成本的可用配置"
     if preference == "quality":
-        selected = max(
-            available, key=lambda p: (p["quality_rank"], -p["cost_rank"]))
+        selected = max(available, key=high_quality_key)
         return selected, "质量优先策略选择编程质量最高的可用配置"
 
     high_assurance = (
         step.get("risk") in ("important", "destructive", "external")
         or role == "reviewer")
     if high_assurance:
-        selected = max(
-            available, key=lambda p: (p["quality_rank"], -p["cost_rank"]))
+        selected = max(available, key=high_quality_key)
         return selected, "平衡策略：重要或审查步骤优先编程质量"
-    selected = min(
-        available, key=lambda p: (p["cost_rank"], -p["quality_rank"]))
+    selected = min(available, key=low_cost_key)
     return selected, "平衡策略：安全步骤优先低成本配置"
 
 

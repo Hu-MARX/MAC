@@ -34,6 +34,12 @@ def test_budget_profile_defaults_are_bounded():
     assert budget.HARD_MAX_PARALLEL == 6
 
 
+def test_run_token_budget_is_a_recoverable_soft_limit():
+    run = {"role": "reviewer", "token_budget": 25_000}
+    assert budget.run_outcome(run, 24_999) == "within_budget"
+    assert budget.run_outcome(run, 25_000) == "run_soft_limit_exceeded"
+
+
 def test_mode_policy_matrix():
     assert mode_policy.evaluate(
         "automatic", "initial_plan").required is True
