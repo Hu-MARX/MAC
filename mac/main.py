@@ -13,6 +13,7 @@ from .engine import store
 from .engine.dispatcher import Dispatcher
 from .engine.events import EventBus
 from .engine.orchestrator import Orchestrator
+from .engine.structured import StructuredOrchestrator
 
 DEFAULT_ROLE_MAP = {"master": "kimi", "executor": "hermes", "reviewer": "opencode"}
 
@@ -31,6 +32,7 @@ def create_app() -> FastAPI:
     events = EventBus()
     orch = Orchestrator(Dispatcher(lambda t, p: None), events)
     orch.disp.on_event = orch.handle_run_event
+    orch.structured = StructuredOrchestrator(orch)
 
     # 服务重启恢复：把中断的 run 标记为失败，运行中的 goal 重新触发 tick
     import time as _time

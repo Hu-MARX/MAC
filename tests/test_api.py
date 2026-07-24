@@ -162,6 +162,7 @@ def test_v2_goal_plan_approval_and_verification(app, tmp_path):
             created = await client.post("/api/v2/goals", json={
                 "title": "structured task", "project_path": str(repo),
                 "mode": "cautious", "workspace_mode": "worktree",
+                "auto_plan": False,
             })
             assert created.status_code == 200, created.text
             detail = created.json()

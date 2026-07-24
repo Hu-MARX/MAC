@@ -22,7 +22,7 @@ run.bat          # Windows 双击 / 或 .venv\Scripts\python.exe -m mac.main
 ## 用法
 
 1. **Agent 设置**页：确认 master / executor / reviewer 三个角色绑定的 CLI agent（默认 kimi / hermes / opencode），可添加自定义 agent（任何支持 one-shot 的 CLI），并可为每个 agent 配置供应商/API Key/模型/思考强度。执行池（executor pool）允许主 agent 按任务难度自主选择执行 agent。
-2. **目标看板**页：默认启用结构化安全流程。任务先进入计划审批，随后按自动/审慎/手动模式处理新增步骤和风险操作；页面显示预算、审批、验证证据与最终验收状态。
+2. **目标看板**页：所有新任务统一使用结构化安全流程。Master 自动分析复杂度并生成计划，计划批准后自动执行；随后按自动/审慎/手动模式处理步骤、返工与风险操作。页面显示计划、预算、审批、验证证据与最终验收状态。
 3. 可随时**中断/暂停/恢复/终止/介入**（介入消息会进入主 agent 的下一次决策上下文）。
 
 ### CLI
@@ -59,6 +59,7 @@ bin\macctl.bat agents
 - `mac/task_gateway.py` — 提供给 Agent 的任务级受控 MCP 网关
 - `mac/engine/mcp_policy.py` — MCP 授权、审计、资源范围和 UE 单写锁
 - `mac/engine/lifecycle.py` — 计划审批、结构化状态机与证据验证
+- `mac/engine/structured.py` — Master 计划生成、复杂度路由、步骤执行、Reviewer 和失败换 Agent
 - `mac/engine/budget.py` / `mode_policy.py` — 成本预算、并行上限和三种任务模式
 - `mac/cli.py` — 与 Web 共用 API 的结构化命令行
 - `mac/agents/` — Codex/Kimi/Hermes/OpenCode profile、统一 CLI 适配与模型目录发现
@@ -77,6 +78,9 @@ bin\macctl.bat agents
 应用启动时不会自动修改 Codex、Kimi、Hermes 或 OpenCode 的个人 MCP 配置。Unreal MCP 写操作必须持有任务级写授权和全局 UE 单写锁；工具和资源路径可按 Run 限制。
 
 现有 CLI 自动批准参数和 API Key 本地存储仍属于过渡实现，尚不能视为完整安全隔离。请勿在未审查策略的情况下用于生产环境或高权限外部系统。
+
+旧版自由 JSON 目标仍可只读查看并由兼容 API 恢复，但 Web 与 `macctl create`
+创建的新任务均走结构化生命周期。
 
 配置 Unreal MCP 桥接：
 

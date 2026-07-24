@@ -74,15 +74,22 @@ class StructuredGoalIn(BaseModel):
     max_minutes: int | None = None
     max_parallel: int | None = None
     max_attempts: int | None = None
+    auto_plan: bool = True
 
 
 class StructuredPlanIn(BaseModel):
     summary: str
     steps: list[dict]
+    complexity: str = "normal"
 
 
 class ApprovalResolveIn(BaseModel):
     approved: bool
+    response: str = ""
+
+
+class VerificationResolveIn(BaseModel):
+    passed: bool
     response: str = ""
 
 
@@ -508,7 +515,10 @@ def build_router(orch: Orchestrator) -> APIRouter:
         }
         store.insert("goals", row)
         lifecycle.transition(goal_id, "planning")
-        return _structured_goal_detail(goal_id)
+        detail = _structured_goal_detail(goal_id)
+        if body.auto_plan:
+            orch.structured.schedule_plan(goal_id)
+        return detail
 
     @router.post("/v2/goals/{goal_id}/plan")
     async def submit_structured_plan(goal_id: str, body: StructuredPlanIn):
@@ -520,7 +530,8 @@ def build_router(orch: Orchestrator) -> APIRouter:
             raise HTTPException(409, "goal is not planning")
         if not body.steps or any(not step.get("title") for step in body.steps):
             raise HTTPException(400, "plan requires titled steps")
-        plan = store.create_plan(goal_id, body.summary, body.steps)
+        plan = store.create_plan(
+            goal_id, body.summary, body.steps, complexity=body.complexity)
         lifecycle.transition(goal_id, "awaiting_plan_approval")
         approval = store.request_approval(
             goal_id, "plan",
@@ -540,7 +551,10 @@ def build_router(orch: Orchestrator) -> APIRouter:
                 approval_id, body.approved, body.response)
             if resolved is None:
                 raise HTTPException(404, "approval not found")
-            return _structured_goal_detail(goal_id)
+            detail = _structured_goal_detail(goal_id)
+            if body.approved and approval["kind"] == "step":
+                orch.structured.schedule_execution(goal_id)
+            return detail
         try:
             if body.approved:
                 lifecycle.approve_plan(goal_id, approval_id, body.response)
@@ -550,7 +564,10 @@ def build_router(orch: Orchestrator) -> APIRouter:
             raise HTTPException(404, str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
-        return _structured_goal_detail(goal_id)
+        detail = _structured_goal_detail(goal_id)
+        if body.approved:
+            orch.structured.schedule_execution(goal_id)
+        return detail
 
     @router.post("/v2/goals/{goal_id}/implemented")
     async def mark_structured_goal_implemented(goal_id: str):
@@ -578,6 +595,27 @@ def build_router(orch: Orchestrator) -> APIRouter:
             lifecycle.transition(goal_id, "accepted")
         except (KeyError, ValueError) as exc:
             raise HTTPException(409, str(exc)) from exc
+        return _structured_goal_detail(goal_id)
+
+    @router.post(
+        "/v2/goals/{goal_id}/verifications/{verification_id}")
+    async def resolve_manual_verification(
+            goal_id: str, verification_id: str,
+            body: VerificationResolveIn):
+        from ..engine.lifecycle import VerificationEngine
+        verification = store.get("verifications", "id", verification_id)
+        if (not verification or verification["goal_id"] != goal_id
+                or verification["criterion_type"] not in (
+                    "manual", "pie", "visual")):
+            raise HTTPException(404, "manual verification not found")
+        store.update("verifications", "id", verification_id, {
+            "status": "passed" if body.passed else "failed",
+            "output": body.response,
+        })
+        goal = store.get("goals", "id", goal_id)
+        if goal and goal["status"] == "waiting_user":
+            lifecycle.transition(goal_id, "verifying")
+            return await VerificationEngine().verify_goal(goal_id)
         return _structured_goal_detail(goal_id)
 
     @router.get("/v2/goals/{goal_id}")

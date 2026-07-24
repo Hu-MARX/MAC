@@ -375,20 +375,15 @@ $("#btn-create-goal").onclick = async () => {
   const title = $("#goal-title").value.trim();
   const brief = $("#goal-brief").value.trim();
   if (!title && !brief) { alert("请填写需求描述（或标题）"); return; }
-  let g;
-  if ($("#goal-v2").checked) {
-    const d = await api.send("POST", "/api/v2/goals", {
-      title: title || brief.slice(0, 30),
-      brief,
-      project_path: $("#goal-project").value.trim(),
-      mode: $("#goal-mode").value,
-      cost_profile: $("#goal-cost").value,
-      workspace_mode: "auto",
-    });
-    g = d.goal;
-  } else {
-    g = await api.send("POST", "/api/goals", { title, brief });
-  }
+  const d = await api.send("POST", "/api/v2/goals", {
+    title: title || brief.slice(0, 30),
+    brief,
+    project_path: $("#goal-project").value.trim(),
+    mode: $("#goal-mode").value,
+    cost_profile: $("#goal-cost").value,
+    workspace_mode: "auto",
+  });
+  const g = d.goal;
   $("#goal-title").value = $("#goal-brief").value = "";
   $("#goal-project").value = "";
   $("#new-goal-form").hidden = true;
@@ -468,6 +463,19 @@ function renderV2(d) {
     `预算：${b.calls || 0}/${g.max_calls || "∞"} 次调用，` +
     `${(b.tokens || 0).toLocaleString()}/${(g.max_tokens || 0).toLocaleString()} Token，` +
     `并行上限 ${g.max_parallel || 1}`;
+  const planView = $("#v2-plan-view");
+  if (d.plan) {
+    planView.innerHTML =
+      `<h4>计划 · ${escapeHtml(d.plan.complexity || "normal")}</h4>` +
+      `<p>${escapeHtml(d.plan.summary || "")}</p>` +
+      (d.plan.steps || []).map((step) =>
+        `<div class="plan-step"><span>${step.position}. ${escapeHtml(step.title)}</span>` +
+        `<span class="badge ${escapeHtml(step.status)}">${escapeHtml(step.role)} · ${escapeHtml(step.risk)} · ${escapeHtml(step.status)}</span></div>`
+      ).join("");
+  } else {
+    planView.innerHTML = g.status === "planning"
+      ? "<p class=\"muted\">Master 正在分析项目并生成结构化计划…</p>" : "";
+  }
   $("#v2-plan-editor").hidden = g.status !== "planning";
 
   const approvals = $("#v2-approvals");
@@ -504,6 +512,27 @@ function renderV2(d) {
     item.className = "verification-item";
     item.textContent = `${verification.criterion_type}: ${verification.status}` +
       (verification.exit_code === null ? "" : ` (exit ${verification.exit_code})`);
+    if (verification.status === "pending" &&
+        ["manual", "pie", "visual"].includes(verification.criterion_type)) {
+      const pass = document.createElement("button");
+      pass.textContent = "确认通过";
+      pass.onclick = async () => {
+        await api.send("POST",
+          `/api/v2/goals/${currentGoalId}/verifications/${verification.id}`,
+          { passed: true, response: "用户已确认" });
+        loadGoalDetail(currentGoalId);
+      };
+      const fail = document.createElement("button");
+      fail.textContent = "未通过";
+      fail.className = "danger";
+      fail.onclick = async () => {
+        await api.send("POST",
+          `/api/v2/goals/${currentGoalId}/verifications/${verification.id}`,
+          { passed: false, response: "用户确认未通过" });
+        loadGoalDetail(currentGoalId);
+      };
+      item.append(" ", pass, " ", fail);
+    }
     verifications.appendChild(item);
   }
   $("#btn-v2-implemented").disabled = g.status !== "executing";

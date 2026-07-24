@@ -4,12 +4,12 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>MAC — Multi-Agent Collaboration</title>
-<link rel="stylesheet" href="/static/style.css?v=phase3-137bf12">
+<link rel="stylesheet" href="/static/style.css?v=phase4">
 </head>
 <body>
 <header>
   <h1>MAC <span class="sub">Multi-Agent Collaboration</span>
-    <span class="build-badge">Phase 3 · Task Gateway</span>
+    <span class="build-badge">Phase 4 · Structured Orchestration</span>
   </h1>
   <nav>
     <button class="tab active" data-tab="goals">目标看板</button>
@@ -28,7 +28,7 @@
       <div id="new-goal-form" hidden>
         <input id="goal-title" placeholder="目标标题（留空则由主 agent 自动总结）">
         <textarea id="goal-brief" rows="3" placeholder="需求描述（写给主 agent 的背景）"></textarea>
-        <label class="inline-check"><input id="goal-v2" type="checkbox" checked> 使用结构化安全流程</label>
+        <div class="structured-note">结构化安全流程 · 自动规划并等待审批</div>
         <input id="goal-project" placeholder="项目目录（可选，Git 项目默认创建 worktree）">
         <select id="goal-mode">
           <option value="cautious">审慎模式（默认）</option>
@@ -67,8 +67,9 @@
         <section id="v2-panel" class="v2-panel" hidden>
           <h3>结构化任务控制</h3>
           <p id="v2-budget" class="tokens"></p>
+          <div id="v2-plan-view"></div>
           <div id="v2-plan-editor" hidden>
-            <p class="muted">当前检查点使用 JSON 编写结构化步骤；后续将由 Master 自动生成。</p>
+            <p class="muted">Master 正在自动生成计划；必要时可在规划阶段手动提交 JSON 计划。</p>
             <textarea id="v2-plan-json" rows="10">{
   "summary": "实施并验证任务",
   "steps": [
@@ -169,6 +170,6 @@
     </div>
   </div>
 </div>
-<script src="/static/app.js?v=phase3-137bf12"></script>
+<script src="/static/app.js?v=phase4"></script>
 </body>
 </html>

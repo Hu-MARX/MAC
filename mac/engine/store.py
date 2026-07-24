@@ -7,7 +7,7 @@ from pathlib import Path
 
 from .. import config
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_meta (
@@ -140,6 +140,7 @@ CREATE TABLE IF NOT EXISTS plans (
     version INTEGER NOT NULL DEFAULT 1,
     status TEXT NOT NULL DEFAULT 'draft',
     summary TEXT NOT NULL DEFAULT '',
+    complexity TEXT NOT NULL DEFAULT 'normal',
     created_at REAL NOT NULL,
     approved_at REAL,
     UNIQUE(goal_id, version)
@@ -154,6 +155,7 @@ CREATE TABLE IF NOT EXISTS steps (
     risk TEXT NOT NULL DEFAULT 'safe',
     role TEXT NOT NULL DEFAULT 'executor',
     agent_id TEXT NOT NULL DEFAULT '',
+    parallel_group TEXT NOT NULL DEFAULT '',
     status TEXT NOT NULL DEFAULT 'pending',
     acceptance_criteria TEXT NOT NULL DEFAULT '[]',
     verification_commands TEXT NOT NULL DEFAULT '[]',
@@ -258,6 +260,15 @@ def _migrate(conn: sqlite3.Connection) -> None:
     ):
         if col not in goals_cols:
             conn.execute(ddl)
+
+    plans_cols = cols("plans")
+    if "complexity" not in plans_cols:
+        conn.execute(
+            "ALTER TABLE plans ADD COLUMN complexity TEXT NOT NULL DEFAULT 'normal'")
+    steps_cols = cols("steps")
+    if "parallel_group" not in steps_cols:
+        conn.execute(
+            "ALTER TABLE steps ADD COLUMN parallel_group TEXT NOT NULL DEFAULT ''")
 
     conn.execute(
         "INSERT INTO schema_meta (id, version, updated_at) VALUES (1, ?, ?) "
@@ -515,7 +526,8 @@ def create_project(name: str, root_path: str, kind: str = "generic",
     return insert("projects", row)
 
 
-def create_plan(goal_id: str, summary: str, steps: list[dict]) -> dict:
+def create_plan(goal_id: str, summary: str, steps: list[dict],
+                complexity: str = "normal") -> dict:
     versions = query(
         "SELECT COALESCE(MAX(version), 0) AS v FROM plans WHERE goal_id = ?",
         (goal_id,))
@@ -523,6 +535,7 @@ def create_plan(goal_id: str, summary: str, steps: list[dict]) -> dict:
     plan = {
         "id": new_id("plan"), "goal_id": goal_id, "version": version,
         "status": "draft", "summary": summary,
+        "complexity": complexity,
         "created_at": time.time(), "approved_at": None,
     }
     insert("plans", plan)
@@ -534,6 +547,7 @@ def create_plan(goal_id: str, summary: str, steps: list[dict]) -> dict:
             "risk": spec.get("risk", "safe"),
             "role": spec.get("role", "executor"),
             "agent_id": spec.get("agent_id", ""),
+            "parallel_group": spec.get("parallel_group", ""),
             "status": "pending",
             "acceptance_criteria": json.dumps(
                 spec.get("acceptance_criteria", []), ensure_ascii=False),

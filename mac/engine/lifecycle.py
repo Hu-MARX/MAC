@@ -149,6 +149,13 @@ class VerificationEngine:
         if kind == "git_diff_scope":
             return await self._git_diff_scope(goal, step, criterion)
         if kind in ("manual", "pie", "visual"):
+            existing = store.query(
+                "SELECT status FROM verifications WHERE goal_id = ? "
+                "AND step_id = ? AND criterion_type = ? "
+                "ORDER BY created_at DESC LIMIT 1",
+                (goal["id"], step["id"], kind))
+            if existing and existing[0]["status"] in ("passed", "failed"):
+                return existing[0]["status"]
             store.add_verification(
                 goal["id"], step["id"], kind, "pending",
                 evidence={"instructions": criterion.get("instructions", "")})

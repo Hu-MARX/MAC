@@ -56,6 +56,16 @@ h1 .sub { font-size: 12px; color: var(--text-dim); font-weight: normal; -webkit-
   font-size: 10px; font-weight: 600; vertical-align: middle;
   -webkit-text-fill-color: var(--green);
 }
+.structured-note {
+  color: var(--green); font-size: 12px; padding: 7px 9px;
+  border: 1px solid rgba(52, 211, 153, .22); border-radius: 7px;
+  background: rgba(52, 211, 153, .06);
+}
+.plan-step {
+  display: flex; justify-content: space-between; align-items: center;
+  gap: 10px; padding: 7px 9px; margin: 5px 0;
+  border-left: 2px solid var(--purple); background: var(--bg-inset);
+}
 nav { display: flex; gap: 8px; }
 .tab {
   background: none; border: 1px solid var(--border); color: var(--text-dim);

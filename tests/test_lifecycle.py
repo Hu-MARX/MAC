@@ -75,6 +75,12 @@ def test_manual_verification_waits_for_user(tmp_path):
     result = asyncio.run(VerificationEngine().verify_goal(goal["id"]))
     assert result["waiting_user"] is True
     assert result["goal"]["status"] == "waiting_user"
+    pending = store.verifications_of_goal(goal["id"])[0]
+    store.update("verifications", "id", pending["id"], {"status": "passed"})
+    lifecycle.transition(goal["id"], "verifying")
+    resumed = asyncio.run(VerificationEngine().verify_goal(goal["id"]))
+    assert resumed["passed"] is True
+    assert resumed["goal"]["status"] == "awaiting_acceptance"
 
 
 def test_manual_mode_creates_step_approvals(tmp_path):

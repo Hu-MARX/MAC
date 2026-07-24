@@ -153,6 +153,67 @@ def mcp_correction_prompt(goal_id: str, executor_pool: list[dict] | None = None)
 
 JSON_BLOCK_RE = re.compile(r"```json\s*(\{.*?\})\s*```", re.S)
 
+STRUCTURED_PLAN_PROTOCOL = """\
+你是 MAC 的 Master 规划器。请分析任务并只输出一个 JSON 对象，不要执行任务。
+格式：
+{
+  "summary": "计划摘要",
+  "complexity": "simple|normal|risky|complex",
+  "steps": [{
+    "title": "步骤标题",
+    "description": "给执行 Agent 的完整、自包含指令",
+    "role": "executor|reviewer",
+    "risk": "safe|important|destructive|external",
+    "agent_id": "可选，执行池 Agent ID",
+    "parallel_group": "可选；只有互不依赖且写入范围不重叠时才相同",
+    "allowed_paths": ["允许修改的相对路径前缀"],
+    "verification_commands": [["命令","参数"]],
+    "acceptance_criteria": [{"type":"file_exists|git_diff_scope|manual|pie|visual","path":"可选"}]
+  }]
+}
+
+复杂度路由必须遵守：
+- simple：一个 executor，不要求 reviewer。
+- normal：executor，随后自动验证。
+- risky：executor 后必须有 reviewer。
+- complex：可拆成多个 executor，最后必须有 reviewer。
+- Unreal Editor 写入步骤禁止并行；PIE/视觉验收写为人工验收条件。
+- 不得建议 push、merge、覆盖用户改动。Git 项目只在已提供的任务工作区操作。
+"""
+
+
+def structured_plan_prompt(goal: dict, executor_pool: list[dict]) -> str:
+    return (
+        STRUCTURED_PLAN_PROTOCOL
+        + "\n可用执行 Agent：\n" + _pool_text(executor_pool)
+        + "\n任务信息：\n"
+        + json.dumps({
+            "title": goal["title"], "brief": goal["brief"],
+            "workspace": goal["workspace"],
+            "source_workspace": goal.get("source_workspace", ""),
+            "workspace_mode": goal.get("workspace_mode", ""),
+            "mode": goal.get("mode", "cautious"),
+        }, ensure_ascii=False, indent=2)
+    )
+
+
+def parse_structured_plan(text: str) -> dict | None:
+    text = adapter.strip_ansi(text or "")
+    candidates = JSON_BLOCK_RE.findall(text)
+    stripped = text.strip()
+    if stripped.startswith("{") and stripped.endswith("}"):
+        candidates.append(stripped)
+    for raw in reversed(candidates):
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError:
+            continue
+        if (isinstance(data, dict)
+                and isinstance(data.get("summary"), str)
+                and isinstance(data.get("steps"), list)):
+            return data
+    return None
+
 
 def parse_actions(text: str) -> list[dict] | None:
     """Extract the actions array from master output; None on failure."""
