@@ -36,7 +36,11 @@ def test_public_api_exposes_complete_orchestration_evidence(tmp_path):
             async def add_agent(name, role):
                 response = await client.post("/api/agents", json={
                     "name": name, "cli": sys.executable,
-                    "args": [script, "--role", role, "--prompt", "{prompt}"],
+                    "args": [
+                        script, "--role", role, "--prompt", "{prompt}",
+                        "--usage", "{usage}",
+                    ],
+                    "format": "hermes",
                 })
                 assert response.status_code == 200
                 return response.json()["id"]
@@ -116,9 +120,17 @@ def test_public_api_exposes_complete_orchestration_evidence(tmp_path):
             executor_run = next(
                 run for run in detail["runs"] if run["role"] == "executor")
             assert executor_run["provider"] == "fake-provider"
-            assert executor_run["model"] == "fake-code-model"
+            assert executor_run["model"] == "fake-observed-model"
             assert executor_run["model_profile_id"] == "fake-code-profile"
             assert executor_run["selection_reason"] == "测试显式模型路由"
+            assert executor_run["api_calls"] == 3
+            assert executor_run["tokens_total"] == 1500
+            assert executor_run["prompt_chars"] > 0
+            assert executor_run["context_chars"] == executor_run["prompt_chars"]
+            assert executor_run["max_turns"] == 16
+            assert executor_run["tool_profile"] == "executor-write"
+            assert executor_run["budget_outcome"] == "within_budget"
+            assert executor_run["context_meta"]["version"] == 1
             assert all(
                 item["status"] == "passed"
                 for item in detail["verifications"])

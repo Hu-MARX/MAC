@@ -392,11 +392,13 @@ class Orchestrator:
         if agent is None:
             await self._fail_goal(goal, "未配置 master 角色的 agent")
             return ""
+        from .run_policy import prepare_run
         run = {
             "id": store.new_id("run"), "goal_id": goal["id"], "role": "master",
             "agent_id": agent["id"], "title": f"master tick #{tick_no}",
             "prompt": prompt, "status": "queued", "created_at": time.time(),
             "parent_run_id": None,
+            **prepare_run(goal, "master").evidence(prompt),
         }
         store.insert("runs", run)
         from .mcp_policy import McpPolicy, UNREAL_SERVER
@@ -516,7 +518,8 @@ class Orchestrator:
     async def _dispatch(self, goal: dict, role: str, title: str, prompt: str,
                         parent_run_id: str | None, agent_id: str = "",
                         model_profile_id: str = "",
-                        selection_reason: str = "") -> dict | None:
+                        selection_reason: str = "",
+                        risk: str = "safe") -> dict | None:
         agent = None
         profile = None
         if model_profile_id:
@@ -555,6 +558,7 @@ class Orchestrator:
                 "请在最终输出中单独一行写：MAC_USER_ACTION: <操作标题> | <给用户的具体操作说明>，"
                 "然后完成你能做的部分并正常结束。系统会把你的请求弹给用户，"
                 "并把用户的反馈转交主 agent 决定后续（继续执行或进入审查）。")
+        from .run_policy import prepare_run
         run = {
             "id": store.new_id("run"), "goal_id": goal["id"], "role": role,
             "agent_id": agent["id"], "title": title, "prompt": prompt,
@@ -565,6 +569,7 @@ class Orchestrator:
             "model": (profile or {}).get("model", agent.get("model", "")),
             "model_profile_id": model_profile_id,
             "selection_reason": selection_reason,
+            **prepare_run(goal, role, risk).evidence(prompt),
         }
         store.insert("runs", run)
         from .mcp_policy import McpPolicy, UNREAL_SERVER

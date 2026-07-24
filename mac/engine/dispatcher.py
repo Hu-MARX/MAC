@@ -87,7 +87,7 @@ class Dispatcher:
         profile = None
         try:
             profile = runtime_profile.prepare(
-                agent, run["id"], workspace, env) if mcp_token else None
+                agent, run, workspace, env) if mcp_token else None
             if profile:
                 self.runtime_profiles[run["id"]] = profile
             argv = agent_adapter.build_command(
@@ -233,12 +233,19 @@ class Dispatcher:
             "result": result,
             "tokens_input": usage["input"], "tokens_output": usage["output"],
             "tokens_total": usage["total"],
+            "api_calls": usage.get("api_calls", 0),
             "tokens_estimated": 1 if usage["estimated"] else 0,
             "model": usage.get("model") or row.get("model", ""),
             "cost": usage.get("cost"), "failure_type": error_type,
+            "budget_outcome": (
+                "within_budget" if status == "done" else "run_failed"),
         })
         from .budget import enforce_after_run
-        enforce_after_run(row["goal_id"])
+        budget_reason = enforce_after_run(row["goal_id"])
+        if budget_reason:
+            store.update("runs", "id", run_id, {
+                "budget_outcome": "task_budget_exceeded",
+            })
         await self.on_event("run_finished", {
             "run_id": run_id, "goal_id": row["goal_id"], "role": row["role"],
             "status": status, "exit_code": rc, "error_type": error_type,

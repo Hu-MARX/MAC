@@ -202,6 +202,7 @@ from pathlib import Path as _Path
 
 def estimate_usage(text: str) -> dict:
     return {"input": 0, "output": 0, "total": max(1, len(text) // 4),
+            "api_calls": 0,
             "estimated": True, "model": "", "cost": None}
 
 
@@ -226,6 +227,7 @@ def _parse_hermes(log_text: str, usage_path: str):
                 "input": d.get("input_tokens", 0),
                 "output": d.get("output_tokens", 0),
                 "total": d.get("total_tokens", 0),
+                "api_calls": d.get("api_calls", 0),
                 "estimated": False,
                 "model": d.get("model", ""),
                 "cost": d.get("estimated_cost_usd"),

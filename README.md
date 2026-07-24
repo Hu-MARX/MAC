@@ -46,7 +46,8 @@ bin\macctl.bat test-model hermes-ark-minimax-m3
 
 `plan.json` 格式为 `{"summary":"...","steps":[{"title":"..."}]}`。
 `status` 与 Web 任务详情会公开每次 Run 冻结的 provider、model、模型配置和选型理由，
-并返回验证证据；CLI 输出统一使用 UTF-8。
+并返回验证证据；同时记录 API 调用数、提示/上下文大小、角色轮次上限、工具配置和
+预算结果。CLI 输出统一使用 UTF-8。
 
 ### 模型路由
 
@@ -67,6 +68,8 @@ Endpoint 或凭证。Run 会冻结实际 provider、model、选型理由与失�
 - **任务级 MCP 网关（第一阶段）**：被授权的 Run 通过 `mac-task-gateway` 间接访问 Unreal MCP。MAC 在服务端检查令牌、读写权限、工具白名单、资源路径和 UE 单写锁，并记录审计日志。
 - Agent 设置页和 `macctl agents` 会明确显示任务 MCP 隔离状态。Codex 使用临时参数注入；Kimi 使用每 Run 独立 `KIMI_CODE_HOME`；Hermes 使用独立 `HERMES_HOME`；OpenCode 使用独立 XDG 目录和运行时配置。三者都只声明 `mac-task-gateway`，不修改个人 MCP 配置。
 - Kimi/Hermes 会把必要的模型配置或认证材料复制到短生命周期目录，个人 MCP 声明和 MCP OAuth 凭证不会复制。OpenCode 隔离运行要求在 MAC Agent 配置中明确供应商/模型/凭证，不会回退到个人全局认证。
+- Hermes 的短生命周期配置会关闭个人 memory/user profile，按 Master、Executor、
+  Reviewer 设置独立轮次上限并只启用该角色所需的内置工具集。
 - Unreal 读取由 Run 的只读 grant 自动放行；写操作会依据自动/审慎/手动模式创建审批。破坏性和外部操作逐次审批，其他重要写操作按工具和 Run 授权，并继续受资源范围与 UE 单写锁约束。
 - `mac-orchestrator` 旧版全局注册模块暂时保留用于兼容，但应用启动时不再自动调用。
 

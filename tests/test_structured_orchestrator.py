@@ -49,7 +49,7 @@ class FakeOrchestrator:
         return mapping.get(role)
 
     async def _dispatch(self, goal, role, title, prompt, parent, agent_id="",
-                        model_profile_id="", selection_reason=""):
+                        model_profile_id="", selection_reason="", risk="safe"):
         run_id = f"run_{len(self.dispatched) + 1}"
         self.dispatched.append(
             (role, title, agent_id, prompt, model_profile_id, selection_reason))

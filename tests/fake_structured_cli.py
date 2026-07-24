@@ -8,7 +8,17 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--role", required=True)
     parser.add_argument("--prompt", default="")
+    parser.add_argument("--usage", default="")
     args = parser.parse_args()
+    if args.usage:
+        Path(args.usage).write_text(json.dumps({
+            "input_tokens": 1200,
+            "output_tokens": 300,
+            "total_tokens": 1500,
+            "api_calls": 3,
+            "model": "fake-observed-model",
+            "estimated_cost_usd": 0.012,
+        }), encoding="utf-8")
 
     if args.role == "master":
         print(json.dumps({

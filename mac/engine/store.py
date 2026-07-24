@@ -7,7 +7,7 @@ from pathlib import Path
 
 from .. import config
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_meta (
@@ -63,6 +63,13 @@ CREATE TABLE IF NOT EXISTS runs (
     tokens_output INTEGER NOT NULL DEFAULT 0,
     tokens_total INTEGER NOT NULL DEFAULT 0,
     tokens_estimated INTEGER NOT NULL DEFAULT 1,
+    api_calls INTEGER NOT NULL DEFAULT 0,
+    prompt_chars INTEGER NOT NULL DEFAULT 0,
+    context_chars INTEGER NOT NULL DEFAULT 0,
+    max_turns INTEGER NOT NULL DEFAULT 0,
+    tool_profile TEXT NOT NULL DEFAULT '',
+    budget_outcome TEXT NOT NULL DEFAULT '',
+    context_meta TEXT NOT NULL DEFAULT '{}',
     model TEXT NOT NULL DEFAULT '',
     cost REAL,
     created_at REAL NOT NULL,
@@ -260,6 +267,20 @@ def _migrate(conn: sqlite3.Connection) -> None:
         ("tokens_estimated", "ALTER TABLE runs ADD COLUMN tokens_estimated INTEGER NOT NULL DEFAULT 1"),
         ("model", "ALTER TABLE runs ADD COLUMN model TEXT NOT NULL DEFAULT ''"),
         ("cost", "ALTER TABLE runs ADD COLUMN cost REAL"),
+        ("api_calls",
+         "ALTER TABLE runs ADD COLUMN api_calls INTEGER NOT NULL DEFAULT 0"),
+        ("prompt_chars",
+         "ALTER TABLE runs ADD COLUMN prompt_chars INTEGER NOT NULL DEFAULT 0"),
+        ("context_chars",
+         "ALTER TABLE runs ADD COLUMN context_chars INTEGER NOT NULL DEFAULT 0"),
+        ("max_turns",
+         "ALTER TABLE runs ADD COLUMN max_turns INTEGER NOT NULL DEFAULT 0"),
+        ("tool_profile",
+         "ALTER TABLE runs ADD COLUMN tool_profile TEXT NOT NULL DEFAULT ''"),
+        ("budget_outcome",
+         "ALTER TABLE runs ADD COLUMN budget_outcome TEXT NOT NULL DEFAULT ''"),
+        ("context_meta",
+         "ALTER TABLE runs ADD COLUMN context_meta TEXT NOT NULL DEFAULT '{}'"),
     ):
         if col not in runs_cols:
             conn.execute(ddl)
@@ -376,7 +397,14 @@ def list_goals() -> list[dict]:
 
 
 def runs_of_goal(goal_id: str) -> list[dict]:
-    return query("SELECT * FROM runs WHERE goal_id = ? ORDER BY created_at", (goal_id,))
+    rows = query(
+        "SELECT * FROM runs WHERE goal_id = ? ORDER BY created_at", (goal_id,))
+    for row in rows:
+        try:
+            row["context_meta"] = json.loads(row.get("context_meta") or "{}")
+        except (TypeError, ValueError):
+            row["context_meta"] = {}
+    return rows
 
 
 def decisions_of_goal(goal_id: str) -> list[dict]:

@@ -169,7 +169,7 @@ class StructuredOrchestrator:
             run = await self.orch._dispatch(
                 goal, step["role"], step["title"], prompt, None,
                 agent_id if step["role"] == "executor" else "",
-                profile["id"] if profile else "", reason)
+                profile["id"] if profile else "", reason, step["risk"])
             if not run:
                 return False
             result = await self.orch.disp.wait(run["id"])
@@ -246,7 +246,7 @@ class StructuredOrchestrator:
         run = await self.orch._dispatch(
             goal, "executor", target["title"] + "（审查返工）",
             prompt, None, target.get("agent_id", ""),
-            profile_id, reason)
+            profile_id, reason, target["risk"])
         if not run:
             return False
         result = await self.orch.disp.wait(run["id"])

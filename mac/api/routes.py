@@ -16,6 +16,7 @@ class AgentIn(BaseModel):
     cli: str
     args: list[str] = []
     env: dict = {}
+    format: str | None = None
     notes: str = ""
     provider: str = ""
     model: str = ""
@@ -145,6 +146,7 @@ def build_router(orch: Orchestrator) -> APIRouter:
         agent_id = store.new_id("agent")
         return _public(registry.add_agent(
             agent_id, body.name, body.cli, body.args, body.env, body.notes,
+            fmt=body.format or "",
             provider=body.provider, model=body.model, api_key=body.api_key,
             base_url=body.base_url, effort=body.effort, description=body.description))
 
@@ -162,7 +164,8 @@ def build_router(orch: Orchestrator) -> APIRouter:
                     env[env_key] = body.api_key
         registry.update_agent(
             agent_id, name=body.name, cli=body.cli, args=body.args,
-            env=env, notes=body.notes, provider=body.provider,
+            env=env, notes=body.notes, format=body.format,
+            provider=body.provider,
             model=body.model, api_key=body.api_key, base_url=body.base_url,
             effort=body.effort, clear_api_key=body.clear_api_key,
             description=body.description)

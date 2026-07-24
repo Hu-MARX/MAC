@@ -19,6 +19,7 @@ class RuntimeProfile:
     root: Path
     cwd: Path
     kind: str
+    tool_profile: str = ""
 
 
 def _gateway_stdio() -> dict:
@@ -36,7 +37,8 @@ def _safe_runtime_root(run_id: str) -> Path:
     return root
 
 
-def prepare(agent: dict, run_id: str, workspace: Path, env: dict) -> RuntimeProfile | None:
+def prepare(agent: dict, run: dict | str, workspace: Path,
+            env: dict) -> RuntimeProfile | None:
     """Create an isolated home when a supported CLI receives a task MCP token."""
     if not env.get("MAC_RUN_MCP_TOKEN"):
         return None
@@ -44,7 +46,9 @@ def prepare(agent: dict, run_id: str, workspace: Path, env: dict) -> RuntimeProf
     if kind not in ("kimi", "hermes", "opencode"):
         return None
 
-    root = _safe_runtime_root(run_id)
+    if isinstance(run, str):
+        run = {"id": run}
+    root = _safe_runtime_root(run["id"])
     root.mkdir(parents=True, exist_ok=False)
     try:
         control = root / "control"
@@ -53,12 +57,14 @@ def prepare(agent: dict, run_id: str, workspace: Path, env: dict) -> RuntimeProf
             _prepare_kimi(root, workspace, env)
             cwd = control
         elif kind == "hermes":
-            _prepare_hermes(root, env)
+            _prepare_hermes(root, run, env)
             cwd = workspace
         else:
             _prepare_opencode(root, workspace, env)
             cwd = workspace
-        return RuntimeProfile(root=root, cwd=cwd, kind=kind)
+        return RuntimeProfile(
+            root=root, cwd=cwd, kind=kind,
+            tool_profile=str(run.get("tool_profile") or ""))
     except Exception:
         shutil.rmtree(root)
         raise
@@ -83,7 +89,7 @@ def _prepare_kimi(root: Path, workspace: Path, env: dict) -> None:
     env["MAC_TASK_WORKSPACE"] = str(workspace)
 
 
-def _prepare_hermes(root: Path, env: dict) -> None:
+def _prepare_hermes(root: Path, run: dict, env: dict) -> None:
     if os.name == "nt":
         default_home = Path(
             os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")
@@ -99,6 +105,16 @@ def _prepare_hermes(root: Path, env: dict) -> None:
         if isinstance(loaded, dict):
             config_data = loaded
     config_data.pop("mcp_servers", None)
+    config_data["max_turns"] = max(1, int(run.get("max_turns") or 10))
+    memory = config_data.get("memory")
+    if not isinstance(memory, dict):
+        memory = {}
+    memory.update({
+        "memory_enabled": False,
+        "user_profile_enabled": False,
+        "write_approval": False,
+    })
+    config_data["memory"] = memory
     config_data["mcp_servers"] = {
         "mac-task-gateway": {**_gateway_stdio(), "enabled": True},
     }
@@ -169,6 +185,15 @@ def augment_argv(profile: RuntimeProfile | None, argv: list[str],
                  workspace: Path) -> list[str]:
     if profile and profile.kind == "kimi":
         argv.extend(["--add-dir", str(workspace)])
+    elif profile and profile.kind == "hermes" and "-t" not in argv:
+        toolsets = {
+            "planner": "todo",
+            "executor-write": "terminal,file,code_execution",
+            "reviewer-read": "terminal,file",
+        }
+        selected = toolsets.get(profile.tool_profile)
+        if selected:
+            argv.extend(["-t", selected])
     return argv
 
 

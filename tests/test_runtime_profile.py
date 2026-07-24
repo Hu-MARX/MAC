@@ -64,6 +64,37 @@ def test_hermes_profile_removes_personal_mcp(tmp_path, monkeypatch):
     assert digest(source / "config.yaml") == before
 
 
+def test_hermes_profile_applies_recorded_run_limits(tmp_path, monkeypatch):
+    data = tmp_path / "data"
+    source = tmp_path / "personal-hermes"
+    source.mkdir()
+    (source / "config.yaml").write_text(yaml.safe_dump({
+        "max_turns": 60,
+        "memory": {
+            "memory_enabled": True,
+            "user_profile_enabled": True,
+        },
+    }), encoding="utf-8")
+    monkeypatch.setattr(config, "DATA_DIR", data)
+    monkeypatch.setenv("HERMES_HOME", str(source))
+    env = base_env()
+
+    profile = runtime_profile.prepare(
+        {"cli": "hermes"},
+        {"id": "run_limited", "max_turns": 10,
+         "tool_profile": "reviewer-read"},
+        tmp_path, env)
+
+    isolated = yaml.safe_load((profile.root / "config.yaml").read_text(
+        encoding="utf-8"))
+    assert isolated["max_turns"] == 10
+    assert isolated["memory"]["memory_enabled"] is False
+    assert isolated["memory"]["user_profile_enabled"] is False
+    argv = runtime_profile.augment_argv(
+        profile, ["hermes", "-z", "review"], tmp_path)
+    assert argv[-2:] == ["-t", "terminal,file"]
+
+
 def test_opencode_disables_project_mcp_and_injects_gateway(
         tmp_path, monkeypatch):
     data = tmp_path / "data"
