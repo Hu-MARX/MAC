@@ -2,6 +2,7 @@
 data/
 *.mac-bak
 backups/
+.mac-workspaces/
 
 # 运行环境
 .venv/
