@@ -53,3 +53,18 @@ def test_models_command_lists_routable_profiles(monkeypatch):
     args = cli.build_parser().parse_args(["models"])
     assert cli.execute(args) == []
     assert captured["path"] == "/api/model-profiles"
+
+
+def test_model_probe_command(monkeypatch):
+    captured = {}
+
+    def fake_request(_base_url, method, path, body=None):
+        captured.update(method=method, path=path, body=body)
+        return {"ok": True}
+
+    monkeypatch.setattr(cli, "request", fake_request)
+    args = cli.build_parser().parse_args(
+        ["test-model", "hermes-ark-glm52"])
+    assert cli.execute(args) == {"ok": True}
+    assert captured["method"] == "POST"
+    assert captured["path"].endswith("/hermes-ark-glm52/test")

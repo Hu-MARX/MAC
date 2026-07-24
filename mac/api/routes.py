@@ -274,6 +274,86 @@ def build_router(orch: Orchestrator) -> APIRouter:
             "id": profile_id, **body.model_dump(),
         })
 
+    @router.post("/model-profiles/{profile_id}/test")
+    async def test_model_profile(profile_id: str):
+        """Run a minimal isolated inference without granting write access."""
+        from ..agents import adapter, runtime_profile
+        from ..engine import model_router
+        import asyncio
+        import os
+        import tempfile
+        import time
+
+        profile = store.get_model_profile(profile_id)
+        if not profile or not profile.get("enabled"):
+            raise HTTPException(404, "model profile not found")
+        agent = model_router.apply_to_agent(profile)
+        if not agent:
+            raise HTTPException(409, "profile runtime agent is unavailable")
+        if not shutil.which(agent["cli"]):
+            raise HTTPException(409, f"CLI 不在 PATH 中：{agent['cli']}")
+
+        env = dict(os.environ)
+        env.update(agent.get("env") or {})
+        env["PYTHONUTF8"] = "1"
+        env["PYTHONIOENCODING"] = "utf-8"
+        # A token is present only to force the same isolated runtime profile
+        # used by normal Runs. The probe prompt never invokes MCP tools.
+        env["MAC_RUN_MCP_TOKEN"] = "model-profile-probe"
+        probe_id = store.new_id("probe")
+        runtime = None
+        started = time.time()
+        with tempfile.TemporaryDirectory() as td:
+            workspace = Path(td)
+            usage_path = str(workspace / "usage.json")
+            try:
+                runtime = runtime_profile.prepare(
+                    agent, probe_id, workspace, env)
+                argv = adapter.get_adapter(agent).build_command(
+                    agent,
+                    "只返回这一行，不要调用任何工具：MAC_MODEL_PROBE_OK",
+                    str(workspace), usage_path, env)
+                argv = runtime_profile.augment_argv(
+                    runtime, argv, workspace)
+                proc = await asyncio.create_subprocess_exec(
+                    *argv, cwd=str(runtime.cwd if runtime else workspace),
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.STDOUT, env=env)
+                output, _ = await asyncio.wait_for(
+                    proc.communicate(), timeout=180)
+                text = adapter.strip_ansi(
+                    output.decode("utf-8", errors="replace"))
+                result, usage = adapter.get_adapter(agent).parse_output(
+                    agent, text, usage_path)
+            except asyncio.TimeoutError:
+                if "proc" in locals():
+                    proc.kill()
+                    await proc.wait()
+                return {
+                    "ok": False, "profile_id": profile_id,
+                    "provider": profile["provider"], "model": profile["model"],
+                    "error": "模型探针超时",
+                }
+            except Exception as exc:
+                return {
+                    "ok": False, "profile_id": profile_id,
+                    "provider": profile["provider"], "model": profile["model"],
+                    "error": str(exc),
+                }
+            finally:
+                runtime_profile.cleanup(runtime)
+        ok = proc.returncode == 0 and "MAC_MODEL_PROBE_OK" in result
+        return {
+            "ok": ok, "profile_id": profile_id,
+            "provider": profile["provider"], "model": profile["model"],
+            "observed_model": usage.get("model") or profile["model"],
+            "latency_s": round(time.time() - started, 2),
+            "tokens_total": usage.get("total", 0),
+            "tokens_estimated": usage.get("estimated", True),
+            "output": adapter.tail_lines(result, 3)[:500],
+            "exit_code": proc.returncode,
+        }
+
     # ---------- roles ----------
 
     @router.get("/roles")
