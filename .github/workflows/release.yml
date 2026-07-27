@@ -1,0 +1,42 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  test-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Verify release version
+        run: test "v$(cat VERSION)" = "$GITHUB_REF_NAME"
+
+      - name: Install and test
+        run: |
+          python -m pip install -r requirements.txt
+          python -m pytest -q
+
+      - name: Build platform archives
+        run: |
+          git archive --format=zip --output=MAC-windows.zip HEAD
+          git archive --format=tar.gz --output=MAC-linux.tar.gz HEAD
+          git archive --format=tar.gz --output=MAC-macos.tar.gz HEAD
+          sha256sum MAC-windows.zip MAC-linux.tar.gz MAC-macos.tar.gz > SHA256SUMS
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            MAC-windows.zip MAC-linux.tar.gz MAC-macos.tar.gz SHA256SUMS \
+            --verify-tag --generate-notes --title "MAC $GITHUB_REF_NAME"

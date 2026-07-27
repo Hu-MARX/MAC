@@ -32,6 +32,7 @@ def _commit() -> str:
 def runtime_meta() -> dict:
     """Small, dependency-free handshake used before browser mutations."""
     return {
+        "version": config.APP_VERSION,
         "protocol_version": config.API_PROTOCOL_VERSION,
         "commit": _commit(),
         "schema_version": store.schema_version(),

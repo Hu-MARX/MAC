@@ -9,6 +9,7 @@ const escapeHtml = (value) => String(value).replace(
 
 let auditCursor = null;
 let auditLoading = false;
+let availableUpdate = null;
 
 function renderStatus(status) {
   const app = status.app;
@@ -18,6 +19,7 @@ function renderStatus(status) {
       : unreal.path_valid ? "已配置，尚未实时探测" : "未正确配置";
   $("#system-summary").innerHTML = `
     <div class="system-card"><strong>MAC</strong>
+      <span>版本 ${escapeHtml(app.version)}</span>
       <span>提交 ${escapeHtml(app.commit)}</span>
       <span>数据库 schema ${app.schema_version}</span>
       <span>Python ${escapeHtml(app.python)}</span></div>
@@ -127,6 +129,55 @@ async function waitForRestart() {
   notify("MAC 重启时间超过预期，请运行 restart.bat 并查看服务日志。");
 }
 
+async function checkUpdate() {
+  const checkButton = $("#btn-system-update-check");
+  const applyButton = $("#btn-system-update-apply");
+  const status = $("#system-update-status");
+  const release = $("#system-update-release");
+  checkButton.disabled = true;
+  status.textContent = "正在检查 GitHub Releases…";
+  try {
+    availableUpdate = await api.get("/api/system/update");
+    release.hidden = !availableUpdate.release_url;
+    release.href = availableUpdate.release_url || "#";
+    if (availableUpdate.update_available) {
+      status.textContent =
+        `发现新版本 ${availableUpdate.latest_version}，当前版本 ${availableUpdate.current_version}。`;
+      applyButton.hidden = false;
+    } else {
+      status.textContent =
+        `当前版本 ${availableUpdate.current_version} 已是最新版本。`;
+      applyButton.hidden = true;
+    }
+  } catch (error) {
+    status.textContent = `检查更新失败：${error.message}`;
+    applyButton.hidden = true;
+  } finally {
+    checkButton.disabled = false;
+  }
+}
+
+async function applyUpdate() {
+  if (!availableUpdate?.update_available) return;
+  if (!confirm(
+    `更新到 ${availableUpdate.latest_version}？MAC 会先备份数据，然后自动重启。`,
+  )) return;
+  const button = $("#btn-system-update-apply");
+  button.disabled = true;
+  button.textContent = "正在准备更新…";
+  try {
+    await api.send(
+      "POST", "/api/system/update", {}, { silent: true });
+    $("#system-update-status").textContent =
+      "正在安装更新。页面会在 MAC 重启后自动刷新…";
+    waitForRestart();
+  } catch (error) {
+    button.disabled = false;
+    button.textContent = "立即更新并重启";
+    notify(`更新失败：${error.message}`);
+  }
+}
+
 async function restart() {
   if (!confirm("确定重启 MAC？没有活动任务时会自动恢复页面连接。")) return;
   const button = $("#btn-system-restart");
@@ -154,6 +205,8 @@ async function restart() {
 
 function bind() {
   $("#btn-system-refresh").onclick = () => load(true);
+  $("#btn-system-update-check").onclick = checkUpdate;
+  $("#btn-system-update-apply").onclick = applyUpdate;
   $("#btn-system-audit-more").onclick = () => loadAudit();
   $("#btn-system-logs").onclick = () => loadRuntimeLog().catch(() => {});
   $("#btn-system-logs-close").onclick = () => {

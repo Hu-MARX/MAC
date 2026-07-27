@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+APP_VERSION = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
 DATA_DIR = ROOT / "data"
 RUNTIME_DIR = DATA_DIR / "runtime"
 PID_PATH = RUNTIME_DIR / "mac.pid"

@@ -165,6 +165,51 @@ def build_router(orch: Orchestrator) -> APIRouter:
         from ..runtime import runtime_snapshot
         return runtime_snapshot(tail)
 
+    @router.get("/system/update")
+    def update_status():
+        from .. import updater
+        try:
+            return updater.check_for_update()
+        except Exception as exc:
+            raise HTTPException(
+                502, f"cannot check GitHub Releases: {exc}") from exc
+
+    @router.post("/system/update", status_code=202)
+    def apply_update(request: Request):
+        from .. import updater
+        active = store.query(
+            "SELECT id, title FROM goals WHERE status IN "
+            "('running','planning','executing','verifying') LIMIT 5")
+        if active:
+            raise HTTPException(
+                409,
+                {
+                    "message": "active tasks prevent update",
+                    "goals": [
+                        {"id": item["id"], "title": item["title"]}
+                        for item in active
+                    ],
+                })
+        try:
+            manifest = updater.check_for_update()
+        except Exception as exc:
+            raise HTTPException(
+                502, f"cannot check GitHub Releases: {exc}") from exc
+        if not manifest.get("update_available"):
+            raise HTTPException(409, "MAC is already up to date")
+        if not (manifest.get("asset") or {}).get("sha256"):
+            raise HTTPException(
+                502, "release asset has no SHA-256 digest")
+        updater.schedule_update(manifest)
+        shutdown = getattr(request.app.state, "request_shutdown", None)
+        if callable(shutdown):
+            shutdown()
+        return {
+            "ok": True,
+            "message": "update scheduled",
+            "version": manifest["latest_version"],
+        }
+
     @router.post("/system/restart", status_code=202)
     def restart_system(body: RestartIn, request: Request):
         active = store.query(

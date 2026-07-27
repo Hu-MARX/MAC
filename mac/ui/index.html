@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>MAC — Multi-Agent Collaboration</title>
-<link rel="stylesheet" href="/static/style.css?v=phase25">
+<link rel="stylesheet" href="/static/style.css?v=phase26">
 </head>
 <body>
 <header>
@@ -262,12 +262,21 @@
       <p class="muted">集中查看 MAC 版本、Agent、模型、Unreal MCP、资源锁和最近操作。</p>
     </div>
     <div class="system-actions">
+      <button id="btn-system-update-check">检查更新</button>
       <button id="btn-system-logs">查看服务日志</button>
       <button id="btn-system-restart" class="warn">重启 MAC</button>
       <button id="btn-system-refresh">运行实时诊断</button>
     </div>
   </div>
   <div id="system-loading" class="muted">打开本页后加载诊断信息。</div>
+  <section id="system-update" class="update-panel">
+    <div>
+      <h3>软件更新</h3>
+      <p id="system-update-status" class="muted">点击“检查更新”获取 GitHub Releases 最新版本。</p>
+      <a id="system-update-release" href="#" target="_blank" rel="noreferrer" hidden>查看版本说明</a>
+    </div>
+    <button id="btn-system-update-apply" class="primary" hidden>立即更新并重启</button>
+  </section>
   <div id="system-summary" class="system-grid"></div>
   <section id="system-runtime" class="runtime-panel" hidden>
     <div class="runtime-head">
@@ -314,6 +323,6 @@
     </div>
   </div>
 </div>
-<script type="module" src="/static/app.js?v=phase25"></script>
+<script type="module" src="/static/app.js?v=phase27"></script>
 </body>
 </html>

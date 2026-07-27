@@ -163,3 +163,41 @@ def test_doctor_command_requests_live_system_status(monkeypatch):
         "path": "/api/system/status?live=true",
         "body": None,
     }
+
+
+def test_update_command_checks_or_applies_release(monkeypatch):
+    calls = []
+
+    def fake_request(_base_url, method, path, body=None):
+        calls.append((method, path, body))
+        return {"update_available": True}
+
+    monkeypatch.setattr(cli, "request", fake_request)
+
+    check = cli.build_parser().parse_args(["update", "--check"])
+    assert cli.execute(check) == {"update_available": True}
+    apply = cli.build_parser().parse_args(["update"])
+    assert cli.execute(apply) == {"update_available": True}
+    assert calls == [
+        ("GET", "/api/system/update", None),
+        ("POST", "/api/system/update", {}),
+    ]
+
+
+def test_update_command_checks_or_applies_release(monkeypatch):
+    calls = []
+
+    def fake_request(_base_url, method, path, body=None):
+        calls.append((method, path, body))
+        return {"update_available": True}
+
+    monkeypatch.setattr(cli, "request", fake_request)
+
+    check = cli.build_parser().parse_args(["update", "--check"])
+    assert cli.execute(check) == {"update_available": True}
+    apply = cli.build_parser().parse_args(["update"])
+    assert cli.execute(apply) == {"update_available": True}
+    assert calls == [
+        ("GET", "/api/system/update", None),
+        ("POST", "/api/system/update", {}),
+    ]

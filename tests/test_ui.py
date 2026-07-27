@@ -212,6 +212,24 @@ def test_current_stage_guidance_is_rendered():
     assert 'renderStageFocus($("#goal-stage-focus"), g.status)' in app
 
 
+def test_structured_plan_shows_full_details_before_approval():
+    app = (UI_DIR / "app.js").read_text(encoding="utf-8")
+    html = (UI_DIR / "index.html").read_text(encoding="utf-8")
+    css = (UI_DIR / "style.css").read_text(encoding="utf-8")
+
+    assert 'id="v2-plan-view"' in html
+    assert 'class="plan-step-description"' in app
+    assert '"plan-step-paths", step.allowed_paths' in app
+    assert '"plan-step-commands", step.verification_commands' in app
+    assert '"plan-step-criteria", step.acceptance_criteria' in app
+    assert "step.description" in app
+    assert "step.allowed_paths" in app
+    assert "step.verification_commands" in app
+    assert "step.acceptance_criteria" in app
+    assert "#v2-plan-view" in css
+    assert ".plan-step-detail" in css
+
+
 def test_system_page_exposes_safe_restart_and_runtime_logs():
     app = (UI_DIR / "app.js").read_text(encoding="utf-8")
     system = (UI_DIR / "system.js").read_text(encoding="utf-8")
@@ -225,12 +243,38 @@ def test_system_page_exposes_safe_restart_and_runtime_logs():
     assert "systemPage.bind()" in app
 
 
+def test_system_page_exposes_release_update_controls():
+    system = (UI_DIR / "system.js").read_text(encoding="utf-8")
+    html = (UI_DIR / "index.html").read_text(encoding="utf-8")
+
+    assert 'id="system-update"' in html
+    assert 'id="btn-system-update-check"' in html
+    assert 'id="btn-system-update-apply"' in html
+    assert 'api.get("/api/system/update")' in system
+    assert '"/api/system/update", {}' in system
+    assert "waitForRestart" in system
+
+
+def test_release_workflow_builds_all_supported_platforms():
+    workflow = (
+        UI_DIR.parent.parent / ".github" / "workflows" / "release.yml"
+    ).read_text(encoding="utf-8")
+
+    assert 'tags:\n      - "v*"' in workflow
+    assert "permissions:\n  contents: write" in workflow
+    for asset in (
+            "MAC-windows.zip", "MAC-linux.tar.gz", "MAC-macos.tar.gz"):
+        assert asset in workflow
+    assert "python -m pytest -q" in workflow
+    assert "gh release create" in workflow
+
+
 def test_system_audit_is_cursor_paginated_in_its_own_module():
     app = (UI_DIR / "app.js").read_text(encoding="utf-8")
     system = (UI_DIR / "system.js").read_text(encoding="utf-8")
     html = (UI_DIR / "index.html").read_text(encoding="utf-8")
 
-    assert 'from "./system.js?v=phase19"' in app
+    assert 'from "./system.js?v=phase27"' in app
     assert "function loadSystemStatus" not in app
     assert 'api.get(`/api/system/audit${query}`)' in system
     assert "next_cursor" in system

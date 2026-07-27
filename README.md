@@ -117,6 +117,34 @@ mac
 
 ## 更新
 
+MAC 支持从 GitHub Releases 一键更新，不需要删除安装目录，也不会覆盖
+`data/`、`.env`、API Key、Agent 配置和历史任务。
+
+### 网页更新
+
+打开“系统状态”，点击“检查更新”。发现新版本后点击“立即更新并重启”。
+MAC 会依次完成：
+
+1. 确认没有正在规划、执行或验收的任务；
+2. 下载当前平台的 Release 安装包并校验 SHA-256；
+3. 备份当前程序、数据库和本地 `.env`；
+4. 更新程序与 Python 依赖；
+5. 更新失败时恢复旧程序，成功后自动重启。
+
+### 命令行更新
+
+```bash
+mac update --check
+mac update
+```
+
+`mac update` 通过正在运行的 MAC 服务执行安全更新。如果服务尚未启动，
+请先运行 `mac`，然后在另一个终端执行更新命令。
+
+### 开发版更新
+
+直接从 Git 仓库运行、且尚未发布 Release 的开发版本仍可使用：
+
 ```bash
 cd /path/to/MAC
 git pull
@@ -134,7 +162,7 @@ git pull
 ./.venv/bin/python -m pip install -r requirements.txt
 ```
 
-然后重启 MAC。
+然后重启 MAC。正式用户应优先使用网页或 `mac update`，无需手动运行以上命令。
 
 ## 首次启动和配置
 

@@ -716,3 +716,52 @@ def test_runtime_control_is_safe_and_restartable(app):
             assert stopped == [True]
 
     asyncio.run(main())
+
+
+def test_update_api_checks_release_and_blocks_active_tasks(app, monkeypatch):
+    from mac.engine import store
+    from mac import updater
+
+    release = {
+        "current_version": "0.1.0",
+        "latest_version": "0.2.0",
+        "update_available": True,
+        "release_url": "https://github.com/Hu-MARX/MAC/releases/tag/v0.2.0",
+        "asset": {
+            "name": "MAC-windows.zip",
+            "url": "https://example/MAC-windows.zip",
+            "sha256": "a" * 64,
+        },
+    }
+    scheduled = []
+    monkeypatch.setattr(updater, "check_for_update", lambda: release)
+    monkeypatch.setattr(
+        updater, "schedule_update",
+        lambda manifest: scheduled.append(manifest))
+
+    async def main():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+                transport=transport, base_url="http://test") as client:
+            checked = await client.get("/api/system/update")
+            assert checked.status_code == 200
+            assert checked.json() == release
+
+            store.insert("goals", {
+                "id": "goal_update_active", "title": "active update",
+                "brief": "", "status": "executing",
+                "workspace": str(config.WORKSPACES / "update-active"),
+                "tick_count": 0, "summary": "",
+                "created_at": time.time(),
+            })
+            blocked = await client.post("/api/system/update", json={})
+            assert blocked.status_code == 409
+            assert scheduled == []
+
+            store.update(
+                "goals", "id", "goal_update_active", {"status": "paused"})
+            accepted = await client.post("/api/system/update", json={})
+            assert accepted.status_code == 202
+            assert scheduled == [release]
+
+    asyncio.run(main())

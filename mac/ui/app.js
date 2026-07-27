@@ -1,7 +1,7 @@
 /* MAC UI logic */
 import { api, initializeApi } from "./api.js?v=phase25";
 import { connectRealtime } from "./realtime.js?v=phase19";
-import { systemPage } from "./system.js?v=phase19";
+import { systemPage } from "./system.js?v=phase27";
 import { agentSettings } from "./agents/settings.js?v=phase24";
 import {
   isStructuredStatus,
@@ -20,6 +20,44 @@ const $ = (s) => document.querySelector(s);
 
 let currentGoalId = null;
 let detailRequestSequence = 0;
+
+function planValue(value) {
+  if (Array.isArray(value)) return value.join(" ");
+  if (value && typeof value === "object") return JSON.stringify(value);
+  return String(value ?? "");
+}
+
+function planDetail(label, className, values) {
+  const items = Array.isArray(values) ? values : [];
+  const content = items.length
+    ? `<ul>${items.map((item) =>
+        `<li><code>${escapeHtml(planValue(item))}</code></li>`).join("")}</ul>`
+    : '<span class="muted">未声明</span>';
+  return `<div class="plan-step-detail ${className}">` +
+    `<strong>${label}</strong>${content}</div>`;
+}
+
+function renderPlanStep(step) {
+  return `<article class="plan-step">
+    <div class="plan-step-head">
+      <strong>${step.position}. ${escapeHtml(step.title)}</strong>
+      <span class="badge ${escapeHtml(step.status)}">` +
+        `${escapeHtml(step.role)} · ${escapeHtml(step.risk)} · ${escapeHtml(step.status)}` +
+      `</span>
+    </div>
+    <p class="plan-step-description">${escapeHtml(
+      step.description || "未提供步骤说明")}</p>
+    ${step.model_profile_id
+      ? `<div class="plan-step-model"><strong>执行配置</strong>` +
+        `<code>${escapeHtml(step.model_profile_id)}</code>` +
+        (step.selection_reason
+          ? `<span>${escapeHtml(step.selection_reason)}</span>` : "") + `</div>`
+      : ""}
+    ${planDetail("允许修改范围", "plan-step-paths", step.allowed_paths)}
+    ${planDetail("验证命令", "plan-step-commands", step.verification_commands)}
+    ${planDetail("验收标准", "plan-step-criteria", step.acceptance_criteria)}
+  </article>`;
+}
 
 /* ---------- tabs ---------- */
 document.querySelectorAll(".tab").forEach((b) => {
@@ -391,15 +429,19 @@ function renderV2(d) {
   const planView = $("#v2-plan-view");
   if (d.plan) {
     planView.innerHTML =
-      `<h4>计划 · ${escapeHtml(d.plan.complexity || "normal")}</h4>` +
-      `<p>${escapeHtml(d.plan.summary || "")}</p>` +
-      (d.plan.steps || []).map((step) =>
-        `<div class="plan-step"><span>${step.position}. ${escapeHtml(step.title)}</span>` +
-        `<span class="badge ${escapeHtml(step.status)}">${escapeHtml(step.role)} · ${escapeHtml(step.risk)} · ${escapeHtml(step.status)}</span>` +
-        (step.model_profile_id
-          ? `<small>${escapeHtml(step.model_profile_id)} · ${escapeHtml(step.selection_reason || "")}</small>`
-          : "") + `</div>`
-      ).join("");
+      `<div class="plan-view-head">
+        <div>
+          <h4>待审阅计划 · ${escapeHtml(d.plan.complexity || "normal")}</h4>
+          <p>${escapeHtml(d.plan.summary || "Master 未提供计划摘要")}</p>
+        </div>
+        <span class="badge ${escapeHtml(d.plan.status || "draft")}">` +
+          `${escapeHtml(d.plan.status || "draft")}</span>
+      </div>` +
+      (g.status === "awaiting_plan_approval"
+        ? `<p class="plan-review-notice">请完整检查以下步骤、修改范围和验证方式，再决定是否批准。</p>`
+        : "") +
+      `<div class="plan-step-list">${(d.plan.steps || [])
+        .map(renderPlanStep).join("")}</div>`;
   } else {
     planView.innerHTML = g.status === "planning"
       ? "<p class=\"muted\">Master 正在分析项目并生成结构化计划…</p>" : "";

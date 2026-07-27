@@ -62,9 +62,52 @@ h1 .sub { font-size: 12px; color: var(--text-dim); font-weight: normal; -webkit-
   background: rgba(52, 211, 153, .06);
 }
 .plan-step {
+  display: block; padding: 12px 14px; margin: 9px 0;
+  border: 1px solid var(--border); border-left: 3px solid var(--purple);
+  border-radius: 8px; background: var(--bg-inset);
+}
+.plan-step-head {
   display: flex; justify-content: space-between; align-items: center;
-  gap: 10px; padding: 7px 9px; margin: 5px 0;
-  border-left: 2px solid var(--purple); background: var(--bg-inset);
+  flex-wrap: wrap; gap: 8px;
+}
+.plan-step-description {
+  margin: 9px 0 11px; color: var(--text); font-size: 13px;
+  line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.plan-step-detail {
+  display: grid; grid-template-columns: 110px minmax(0, 1fr);
+  gap: 8px; padding: 6px 0; border-top: 1px solid rgba(43, 35, 68, .65);
+  font-size: 12px;
+}
+.plan-step-detail > strong, .plan-step-model > strong {
+  color: var(--text-dim); font-weight: 500;
+}
+.plan-step-detail ul { margin: 0; padding-left: 18px; }
+.plan-step-detail li { margin: 3px 0; overflow-wrap: anywhere; }
+.plan-step-detail code { white-space: pre-wrap; overflow-wrap: anywhere; }
+.plan-step-model {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
+  margin-bottom: 7px; font-size: 12px;
+}
+.plan-step-model span { color: var(--text-dim); }
+#v2-plan-view {
+  margin: 14px 0; padding: 14px;
+  border: 1px solid rgba(168, 85, 247, .35); border-radius: 10px;
+  background: rgba(124, 58, 237, .045);
+}
+.plan-view-head {
+  display: flex; justify-content: space-between; align-items: flex-start;
+  gap: 12px; margin-bottom: 10px;
+}
+.plan-view-head h4 { color: #d8b4fe; margin-bottom: 6px; }
+.plan-view-head p { line-height: 1.55; white-space: pre-wrap; }
+.plan-review-notice {
+  margin: 10px 0; padding: 9px 11px; color: #fde68a;
+  border-left: 3px solid var(--amber); background: rgba(251, 191, 36, .08);
+  font-size: 13px;
+}
+@media (max-width: 700px) {
+  .plan-step-detail { grid-template-columns: 1fr; gap: 4px; }
 }
 .goal-workflow {
   display: grid; grid-template-columns: repeat(6, minmax(70px, 1fr));
@@ -491,6 +534,13 @@ button.primary { background: linear-gradient(135deg, #1a6b3c, #16a34a); }
   gap: 16px;
 }
 .system-actions { display: flex; gap: 8px; align-items: center; }
+.update-panel {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 18px; margin: 16px 0; padding: 16px 18px;
+  border: 1px solid var(--border); border-radius: 12px;
+  background: var(--panel);
+}
+.update-panel h3, .update-panel p { margin: 0 0 6px; }
 .runtime-panel {
   margin: 12px 0 20px; padding: 12px;
   border: 1px solid #4b3a70; border-radius: 8px;

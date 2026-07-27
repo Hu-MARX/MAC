@@ -39,6 +39,11 @@ if [ ! -x "$PYTHON" ]; then
     exit 1
 fi
 
+if [ "${1:-}" = "update" ]; then
+    shift
+    exec "$PYTHON" -m mac.cli update "$@"
+fi
+
 PID_FILE="$MAC_HOME/data/runtime/mac.pid"
 if [ -f "$PID_FILE" ]; then
     pid=$(cat "$PID_FILE" 2>/dev/null || true)

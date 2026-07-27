@@ -39,5 +39,15 @@ def test_windows_installer_is_relocatable_and_documented():
     assert "-m mac.launcher" in launcher
     assert "https://github.com/Hu-MARX/MAC.git" in readme
     assert "install.ps1" in readme
+
+
+def test_cross_platform_launchers_route_update_arguments():
+    posix = (ROOT / "bin" / "mac").read_text(encoding="utf-8")
+    windows = (ROOT / "bin" / "mac.bat").read_text(encoding="utf-8")
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+
+    assert '"$PYTHON" -m mac.cli update "$@"' in posix
+    assert 'goto mac_update' in windows
+    assert '".venv\\Scripts\\python.exe" -m mac.cli update %*' in windows
     assert "首次启动和配置" in readme
     assert "注册模型配置" in readme

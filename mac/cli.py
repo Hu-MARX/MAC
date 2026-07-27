@@ -83,6 +83,9 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("agents", help="列出 Agent 及任务 MCP 隔离状态")
     sub.add_parser("models", help="列出可由 Master 选择的模型配置")
     sub.add_parser("doctor", help="检查 MAC、Agent 和 Unreal MCP 状态")
+    update = sub.add_parser("update", help="检查并安装 GitHub Release 更新")
+    update.add_argument(
+        "--check", action="store_true", help="只检查更新，不执行安装")
     test_model = sub.add_parser("test-model", help="最小调用验证模型配置")
     test_model.add_argument("profile_id")
     return parser
@@ -150,6 +153,10 @@ def execute(args):
         return request(args.url, "GET", "/api/model-profiles")
     if args.command == "doctor":
         return request(args.url, "GET", "/api/system/status?live=true")
+    if args.command == "update":
+        if args.check:
+            return request(args.url, "GET", "/api/system/update")
+        return request(args.url, "POST", "/api/system/update", {})
     if args.command == "test-model":
         return request(
             args.url, "POST",
