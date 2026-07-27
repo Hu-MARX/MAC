@@ -1,7 +1,10 @@
-$p = [Environment]::GetEnvironmentVariable('Path', 'User')
-if ($p -notlike '*F:\MAC\bin*') {
-    [Environment]::SetEnvironmentVariable('Path', ($p.TrimEnd(';') + ';F:\MAC\bin'), 'User')
-    Write-Output 'added'
+$BinDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
+$Entries = @($UserPath -split ";" | Where-Object { $_ })
+if ($Entries -notcontains $BinDir) {
+    [Environment]::SetEnvironmentVariable(
+        "Path", ((@($Entries) + $BinDir) -join ";"), "User")
+    Write-Output "added $BinDir"
 } else {
-    Write-Output 'already present'
+    Write-Output "$BinDir already present"
 }

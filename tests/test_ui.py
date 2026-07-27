@@ -55,9 +55,19 @@ def test_frontend_checks_protocol_before_mutations():
     script = (UI_DIR / "api.js").read_text(encoding="utf-8")
 
     assert "const UI_PROTOCOL_VERSION = 2" in script
-    assert 'request("GET", "/api/meta")' in script
+    assert '`/api/meta?ui=${UI_PROTOCOL_VERSION}&attempt=${attempt}`' in script
     assert "await compatibilityPromise" in script
     assert "PROTOCOL_MISMATCH" in script
+    assert 'cache: method === "GET" ? "no-store" : "default"' in script
+    assert "attempt < 3" in script
+
+    imports = []
+    for path in UI_DIR.rglob("*.js"):
+        imports.extend(
+            line.strip() for line in path.read_text(encoding="utf-8").splitlines()
+            if "api.js?v=" in line)
+    assert imports
+    assert all("api.js?v=phase25" in line for line in imports)
 
 
 def test_requests_are_bounded_and_websocket_reconnects_with_backoff():
@@ -99,7 +109,7 @@ def test_frontend_foundations_are_real_es_modules():
     app = (UI_DIR / "app.js").read_text(encoding="utf-8")
 
     assert '<script type="module"' in html
-    assert 'from "./api.js?v=phase19"' in app
+    assert 'from "./api.js?v=phase25"' in app
     assert 'from "./realtime.js?v=phase19"' in app
     assert 'from "./workflow.js?v=phase19"' in app
 
@@ -148,7 +158,7 @@ def test_agent_settings_coordination_is_isolated_from_app():
     settings = (
         UI_DIR / "agents" / "settings.js").read_text(encoding="utf-8")
 
-    assert 'from "./agents/settings.js?v=phase23"' in app
+    assert 'from "./agents/settings.js?v=phase24"' in app
     assert "agentSettings.bind({ cardRenderer: renderAgentCard })" in app
     assert "async function renderRoles" not in app
     assert "async function renderPool" in settings
@@ -170,6 +180,25 @@ def test_agent_settings_support_filtering_and_serial_batch_test():
     assert "for (let index = 0; index < targets.length; index += 1)" in settings
     assert "Promise.all(targets" not in settings
     assert "card.dataset.agentId = a.id" in app
+
+
+def test_model_profile_management_ui_is_available():
+    settings = (
+        UI_DIR / "agents" / "settings.js").read_text(encoding="utf-8")
+    models = (
+        UI_DIR / "agents" / "models.js").read_text(encoding="utf-8")
+    html = (UI_DIR / "index.html").read_text(encoding="utf-8")
+
+    for element_id in (
+            "model-profile-cards", "model-profile-form", "mp-agent",
+            "mp-provider", "mp-model", "mp-description", "mp-quality",
+            "mp-cost", "mp-enabled", "btn-save-model-profile"):
+        assert f'id="{element_id}"' in html
+    assert 'from "./models.js?v=phase24"' in settings
+    assert 'api.send("POST", "/api/model-profiles"' in models
+    assert 'api.send("PUT", `/api/model-profiles/${editingId}`' in models
+    assert 'api.send("DELETE", `/api/model-profiles/${profile.id}`' in models
+    assert "/test`" in models
 
 
 def test_current_stage_guidance_is_rendered():

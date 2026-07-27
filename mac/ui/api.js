@@ -11,6 +11,7 @@ async function request(method, path, body) {
   try {
     response = await fetch(path, {
       method,
+      cache: method === "GET" ? "no-store" : "default",
       headers: body === undefined
         ? undefined
         : { "Content-Type": "application/json" },
@@ -55,21 +56,27 @@ async function request(method, path, body) {
 
 async function checkCompatibility() {
   const status = document.querySelector("#compat-status");
-  try {
-    const meta = await request("GET", "/api/meta");
-    if (meta.protocol_version !== UI_PROTOCOL_VERSION) {
-      status.hidden = false;
-      status.textContent = "前后端版本不一致，请重启 MAC";
-      return false;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      const meta = await request(
+        "GET", `/api/meta?ui=${UI_PROTOCOL_VERSION}&attempt=${attempt}`);
+      if (meta.protocol_version !== UI_PROTOCOL_VERSION) {
+        status.hidden = false;
+        status.textContent = "前后端协议版本不一致，请重启 MAC 后刷新页面";
+        return false;
+      }
+      status.hidden = true;
+      status.textContent = "";
+      return true;
+    } catch {
+      if (attempt < 2) {
+        await new Promise((resolve) => setTimeout(resolve, 500));
+      }
     }
-    status.hidden = true;
-    status.textContent = "";
-    return true;
-  } catch {
-    status.hidden = false;
-    status.textContent = "服务版本过旧或不可用，请重启 MAC";
-    return false;
   }
+  status.hidden = false;
+  status.textContent = "MAC 服务暂时不可用，请稍后刷新页面";
+  return false;
 }
 
 export function initializeApi() {

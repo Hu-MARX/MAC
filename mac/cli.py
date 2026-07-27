@@ -25,7 +25,7 @@ def request(base_url: str, method: str, path: str, body=None):
         raise RuntimeError(f"MAC API {exc.code}: {detail}") from exc
     except URLError as exc:
         raise RuntimeError(
-            f"无法连接 MAC（{base_url}）。请先运行 bin\\mac.bat。") from exc
+            f"无法连接 MAC（{base_url}）。请先运行 mac 或 run.bat。") from exc
 
 
 def build_parser() -> argparse.ArgumentParser:

@@ -343,6 +343,59 @@ th { color: var(--text-dim); }
 td select { width: auto; min-width: 200px; }
 .agent-form { display: grid; grid-template-columns: 1fr 1fr 2fr auto; gap: 10px; }
 
+.model-profile-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(310px, 1fr));
+  gap: 12px;
+  margin: 12px 0;
+}
+.model-profile-card, .model-profile-form {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 14px;
+  background: var(--bg-card);
+}
+.model-profile-card.disabled { opacity: .62; }
+.model-profile-head, .model-profile-ranks, .model-profile-actions,
+.model-profile-options {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.model-profile-head strong { font-size: 15px; }
+.model-profile-status { margin-left: auto; color: var(--text-dim); font-size: 12px; }
+.model-profile-route { margin-top: 10px; font-size: 13px; }
+.model-profile-card p { min-height: 38px; color: var(--text-dim); }
+.model-profile-ranks { font-size: 12px; color: var(--text-dim); }
+.model-profile-actions { margin-top: 12px; justify-content: flex-end; }
+.model-profile-actions [data-role="feedback"] {
+  margin-right: auto;
+  color: var(--text-dim);
+  font-size: 12px;
+}
+.model-profile-form { margin-bottom: 24px; }
+.model-profile-form h3 { margin-top: 0; }
+.model-profile-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.model-profile-fields label { color: var(--text-dim); font-size: 12px; }
+.model-profile-fields input, .model-profile-fields select,
+.model-profile-fields textarea {
+  width: 100%;
+  margin-top: 4px;
+  box-sizing: border-box;
+}
+.model-profile-fields .full { grid-column: 1 / -1; }
+.model-profile-options { margin: 12px 0; font-size: 13px; }
+
+@media (max-width: 700px) {
+  .model-profile-fields { grid-template-columns: 1fr; }
+  .model-profile-fields .full { grid-column: auto; }
+}
+
 /* ---------- 执行池 ---------- */
 .pool-section {
   background: var(--bg-card); border: 1px solid var(--border);

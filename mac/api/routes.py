@@ -7,7 +7,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 from ..agents import registry
-from ..engine import store
+from ..engine import model_router, store
 from ..engine.orchestrator import Orchestrator
 
 
@@ -361,21 +361,45 @@ def build_router(orch: Orchestrator) -> APIRouter:
 
     # ---------- model deployments ----------
 
+    def _public_profile(profile: dict) -> dict:
+        managed = {item["id"] for item in model_router.BUILTIN_PROFILES}
+        return {**profile, "managed": profile["id"] in managed}
+
     @router.get("/model-profiles")
     def list_model_profiles():
-        return store.list_model_profiles()
+        return [_public_profile(item) for item in store.list_model_profiles()]
 
-    @router.put("/model-profiles/{profile_id}")
-    def update_model_profile(profile_id: str, body: ModelProfileIn):
+    def _validated_profile(body: ModelProfileIn) -> dict:
         if not registry.get_agent(body.agent_id):
             raise HTTPException(404, "agent not found")
         if not 1 <= body.quality_rank <= 5 or not 1 <= body.cost_rank <= 5:
             raise HTTPException(400, "quality_rank/cost_rank must be 1..5")
-        if not set(body.roles) <= {"master", "executor", "reviewer"}:
+        if not body.roles or not set(body.roles) <= {
+                "master", "executor", "reviewer"}:
             raise HTTPException(400, "invalid role")
-        return store.upsert_model_profile({
-            "id": profile_id, **body.model_dump(),
-        })
+        return body.model_dump()
+
+    @router.post("/model-profiles")
+    def create_model_profile(body: ModelProfileIn):
+        return _public_profile(store.upsert_model_profile({
+            "id": store.new_id("profile"), **_validated_profile(body),
+        }))
+
+    @router.put("/model-profiles/{profile_id}")
+    def update_model_profile(profile_id: str, body: ModelProfileIn):
+        return _public_profile(store.upsert_model_profile({
+            "id": profile_id, **_validated_profile(body),
+        }))
+
+    @router.delete("/model-profiles/{profile_id}")
+    def delete_model_profile(profile_id: str):
+        if not store.get_model_profile(profile_id):
+            raise HTTPException(404, "model profile not found")
+        if _public_profile(store.get_model_profile(profile_id))["managed"]:
+            raise HTTPException(
+                409, "built-in model profiles can be disabled but not deleted")
+        store.delete_model_profile(profile_id)
+        return {"ok": True}
 
     @router.post("/model-profiles/{profile_id}/test")
     async def test_model_profile(profile_id: str):

@@ -1,4 +1,5 @@
-import { api } from "../api.js?v=phase21";
+import { api } from "../api.js?v=phase25";
+import { modelProfiles } from "./models.js?v=phase24";
 
 const $ = (selector) => document.querySelector(selector);
 const escapeHtml = (value) => String(value).replace(
@@ -87,16 +88,19 @@ async function renderPool() {
 
 async function refreshBindings() {
   agents = await api.get("/api/agents");
+  modelProfiles.setAgents(agents);
   await Promise.all([renderRoles(), renderPool()]);
 }
 
 async function load() {
   await refreshBindings();
   renderCards();
+  await modelProfiles.load();
 }
 
 function bind({ cardRenderer }) {
   renderCard = cardRenderer;
+  modelProfiles.bind();
   $("#agent-search").oninput = renderCards;
   $("#agent-availability-filter").onchange = renderCards;
   $("#btn-scan-agents").onclick = async () => {

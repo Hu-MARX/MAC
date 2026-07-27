@@ -1,4 +1,4 @@
-import { api } from "../api.js?v=phase19";
+import { api } from "../api.js?v=phase25";
 
 export function bindStructuredActions({ getGoalId, refresh }) {
   let acceptInFlight = false;

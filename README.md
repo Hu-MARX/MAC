@@ -1,68 +1,276 @@
-# MAC — Multi-Agent Collaboration
+# MAC — Multi-Agent Collaboration Platform
 
-多 CLI agent 协作平台：浏览器提交任务目标，**主 agent** 规划并动态调度 **执行 agent** 与 **审查 agent** 完成。角色绑定哪个 agent 完全在页面上配置，不硬编码。
+MAC 是一个在本机运行的多 Agent 协作与任务编排工具。用户在浏览器中提交目标，
+MAC 负责让 Master 生成结构化计划、选择执行 Agent 和模型、调度 Executor、
+安排 Reviewer、管理审批与预算，并汇总测试和最终验收证据。
+
+MAC 不是新的模型服务。它调用已经安装并登录的 CLI Agent。目前内置支持 Codex、
+Kimi Code、Hermes Agent 和 OpenCode，也可以添加其他支持 one-shot 调用的 CLI。
+
+## 主要能力
+
+- Windows、Ubuntu Linux 和 macOS 跨平台运行；
+- 首次启动自动扫描并注册本机已安装的 Agent；
+- Web 页面管理角色、执行池、供应商、模型和性能描述；
+- Master 只能从用户登记并启用的模型配置中选型；
+- 自动、审慎、手动三种审批模式；
+- Git worktree 或隔离目录任务工作区；
+- Token、Run 次数、时间、并行度和重试预算；
+- Reviewer 返工闭环、服务重启恢复和幂等最终接受；
+- 任务级 MCP 授权、审计和 Unreal Editor 单写锁；
+- Web 与 `macctl` 共享同一套结构化任务接口。
+
+> 项目仍处于开发阶段。请先在测试项目中验证 Agent 参数、模型凭证和审批策略，
+> 再用于重要代码或高权限外部系统。
+
+## 系统要求
+
+- Windows 10/11、Ubuntu Linux 或 macOS；
+- Python 3.11 或更高版本；
+- Git；
+- 至少一个已安装并完成登录的 CLI Agent；
+- 本机端口 `8420` 可用。
+
+| Agent | 默认命令 | 登录与配置 |
+|---|---|---|
+| Codex | `codex` | 使用 Codex CLI 登录状态 |
+| Kimi Code | `kimi` | 使用 Kimi CLI 登录或供应商配置 |
+| Hermes Agent | `hermes` | 支持供应商、模型及 Token 用量上报 |
+| OpenCode | `opencode` | 使用 `opencode run` 非交互执行 |
 
 ## 安装
 
-```
-git clone <repo> && cd MAC
-python -m venv .venv
-.venv\Scripts\python.exe -m pip install -r requirements.txt   # Windows
-# Linux/macOS: .venv/bin/python -m pip install -r requirements.txt
+### Windows
+
+在 PowerShell 中运行：
+
+```powershell
+git clone https://github.com/Hu-MARX/MAC.git
+cd MAC
+powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-## 启动
+`install.ps1` 会创建 `.venv`、安装依赖，并把仓库的 `bin` 目录加入当前用户 PATH。
+重新打开终端后，可以在任意目录运行：
 
-```
-run.bat          # Windows 双击 / 或 .venv\Scripts\python.exe -m mac.launcher
-
-# Ubuntu / macOS（首次安装一次，之后可在任意目录启动）
-chmod +x install.sh
-./install.sh
+```powershell
 mac
 ```
 
-打开 http://127.0.0.1:8420 。Windows 将 `bin\mac.bat` 加入 PATH 后可在任意终端输入
-`mac`；Ubuntu/macOS 运行 `./install.sh` 后可直接输入 `mac`。安装命令默认放在
-`~/.local/bin`，不需要 sudo；如果该目录尚未加入 PATH，安装脚本会显示需要添加的配置。
+也可以直接双击 `run.bat`，或在仓库中运行：
 
-关闭最后一个 MAC 网页标签后，如果没有任务正在运行，服务会在 15 秒后自动退出。
-短暂刷新、断网以及多个网页标签不会误触发退出。需要立即关闭时运行
-`stop.bat`。如需让服务持续驻留，可在启动前设置
-`MAC_AUTO_SHUTDOWN_SECONDS=0`。
+```powershell
+.\run.bat
+```
 
-`restart.bat` 会通过 MAC 自身的运行管理接口执行优雅重启；有任务正在执行时
-默认拒绝重启，避免意外中断。系统状态页也提供“重启 MAC”和“查看服务日志”
-入口。MAC 只管理 `data/runtime/mac.pid` 中登记的自身进程，不会按 Python
-进程名批量结束；启动输出保存在 `data/runtime/server.log`。
+如果提示找不到 Python，请先安装
+[Python 3](https://www.python.org/downloads/)，安装时建议勾选 “Add Python to PATH”。
 
-## 用法
+### Ubuntu Linux
 
-1. **Agent 设置**页：确认 master / executor / reviewer 三个角色绑定的 CLI agent（默认 kimi / hermes / opencode），可添加自定义 agent（任何支持 one-shot 的 CLI），并可为每个 agent 配置供应商/API Key/模型/思考强度。执行池（executor pool）允许主 agent 按任务难度自主选择执行 agent。
-2. **目标看板**页：所有新任务统一使用结构化安全流程。Master 自动分析复杂度并生成计划，计划批准后自动执行；随后按自动/审慎/手动模式处理步骤、返工与风险操作。页面显示计划、预算、审批、验证证据与最终验收状态。
-3. 可随时**中断/暂停/恢复/终止/介入**（介入消息会进入主 agent 的下一次决策上下文）。
+```bash
+sudo apt update
+sudo apt install -y python3 python3-venv git
+git clone https://github.com/Hu-MARX/MAC.git
+cd MAC
+chmod +x install.sh
+./install.sh
+```
 
-### CLI
+安装脚本默认把 `mac` 和 `macctl` 链接到 `~/.local/bin`。如果终端提示找不到 `mac`：
+
+```bash
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
+source ~/.bashrc
+```
+
+然后在任意目录启动：
+
+```bash
+mac
+```
+
+### macOS
+
+使用 Homebrew 安装基础环境：
+
+```bash
+brew install python git
+git clone https://github.com/Hu-MARX/MAC.git
+cd MAC
+chmod +x install.sh
+./install.sh
+```
+
+如果 `~/.local/bin` 不在 PATH：
+
+```bash
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc
+source ~/.zshrc
+```
+
+启动：
+
+```bash
+mac
+```
+
+## 更新
+
+```bash
+cd /path/to/MAC
+git pull
+```
+
+依赖发生变化时重新安装：
+
+```powershell
+# Windows
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+```bash
+# Linux / macOS
+./.venv/bin/python -m pip install -r requirements.txt
+```
+
+然后重启 MAC。
+
+## 首次启动和配置
+
+MAC 默认打开 <http://127.0.0.1:8420/>。
+
+### 1. 自动扫描 Agent
+
+启动时 MAC 会扫描 PATH 和 Windows、Ubuntu、macOS 常见安装目录，只注册实际检测到的
+Codex、Kimi、Hermes 和 OpenCode。安装新 CLI 后，在“Agent 设置”点击
+“重新扫描本机 Agent”。
+
+点击 Agent 的“测试”验证 CLI、登录状态、供应商、模型和输出格式。自动扫描不会复制
+API Key，也不会修改 Agent 的个人全局 MCP 配置。
+
+### 2. 设置角色和执行池
+
+- **Master**：分析需求并生成计划；
+- **Executor Pool**：Master 可以选择的执行 Agent；
+- **Reviewer**：审查复杂、高风险或重要步骤。
+
+MAC 会根据实际发现的 Agent 自动建立初始绑定。如果只有一个 Agent，它可以暂时承担
+多个角色；用户之后可在页面中修改。
+
+### 3. 注册模型配置
+
+Agent 是运行器，模型配置是“运行 Agent + 供应商 + 模型 + 性能信息”的组合。
+在“模型配置”区域可以：
+
+- 选择运行 Agent；
+- 填写或选择供应商和模型；
+- 描述模型擅长的任务和限制；
+- 设置质量等级与成本等级；
+- 指定 Master、Executor、Reviewer 适用角色；
+- 启用、停用、测试或删除用户配置。
+
+例如：
+
+```text
+名称：Hermes · Kimi K3
+运行 Agent：Hermes
+供应商：kimi-code
+模型：kimi-code/k3
+质量等级：4/5
+成本等级：2/5
+性能描述：速度快，适合中小型代码修改；复杂架构任务优先 GLM 5.2。
+适用角色：Executor
+```
+
+内置 GLM 5.2 和 MiniMax M3 配置可以编辑或停用，但不能删除。Master 只能选择已登记
+且启用的配置，不能临时注入任意 Endpoint 或凭证。
+
+## Web 使用流程
+
+### 创建目标
+
+在“目标看板”点击“新建目标”，填写标题、详细需求、项目路径、任务模式、成本偏好和
+工作区模式。需求最好说明允许修改的范围和验收命令，例如：
+
+```text
+修复登录接口重复提交时创建两次会话的问题。
+只修改 src/auth 和 tests/auth。
+完成后运行 pytest tests/auth -q，并说明并发请求如何保证幂等。
+```
+
+### 任务模式
+
+| 模式 | 行为 |
+|---|---|
+| 自动 `automatic` | 已批准计划内的安全操作自动执行 |
+| 审慎 `cautious` | 重要操作、计划外步骤和审查返工需要确认 |
+| 手动 `manual` | 除机械验证外，按步骤请求审批 |
+
+初始计划始终需要用户批准；破坏性操作和外部操作始终逐次审批。
+
+### 成本偏好
+
+| 选项 | 路由倾向 |
+|---|---|
+| 质量优先 `quality` | 优先质量等级高的模型，预算更高 |
+| 平衡 `balanced` | 简单步骤偏向低成本，重要和审查步骤偏向高质量 |
+| 成本优先 `cost` | 优先成本等级低的模型，使用更紧的 Run 预算 |
+
+明确、低风险且范围很小的任务可能走轻量直达流程，跳过 Master 和 Reviewer，
+直接使用低成本 Executor，并通过本地验证证据完成收敛。
+
+### 工作区模式
+
+- `auto`：Git 项目优先使用 worktree，其他项目使用隔离目录；
+- `worktree`：为任务创建独立 Git worktree；
+- `direct`：直接使用指定目录。
+
+MAC 不会自动覆盖用户已有修改，验证同时检查已跟踪和未跟踪文件是否超出批准范围。
+
+### 计划到最终接受
+
+1. Master 生成结构化计划；
+2. 用户批准或要求修订；
+3. Executor 执行步骤；
+4. MAC 运行测试、范围检查和证据验证；
+5. 复杂任务由 Reviewer 审查，失败时进入有限返工；
+6. 用户检查证据并点击“最终接受”。
+
+审批和最终接受接口是幂等的：只有第一次状态变更有效，重复点击返回当前结果。
+执行期间可以暂停、恢复、终止或发送“介入”消息。
+
+关闭最后一个网页标签后，如果没有任务正在运行，服务默认在 15 秒后自动退出。
+如需持续驻留：
+
+```bash
+MAC_AUTO_SHUTDOWN_SECONDS=0 mac
+```
+
+Windows 可用 `stop.bat` 和 `restart.bat` 安全停止或重启。系统状态页也提供重启和日志入口。
+MAC 只管理 `data/runtime/mac.pid` 登记的自身进程，不会按 Python 进程名批量结束。
+
+## 命令行使用
 
 服务启动后可用可靠 CLI 操作同一套结构化流程：
 
-```powershell
-bin\macctl.bat create "修复登录问题" --project F:\MyProject
-bin\macctl.bat status <goal_id>
-bin\macctl.bat plan <goal_id> plan.json
-bin\macctl.bat revise-plan <goal_id> revised-plan.json
-bin\macctl.bat approve <goal_id> <approval_id>
-bin\macctl.bat implemented <goal_id>
-bin\macctl.bat verify <goal_id>
-bin\macctl.bat resume <goal_id>
-bin\macctl.bat accept <goal_id>
-bin\macctl.bat budget <goal_id>
-bin\macctl.bat request-budget <goal_id> --max-tokens 300000 --reason "需要补充验证"
-bin\macctl.bat agents
-bin\macctl.bat models
-bin\macctl.bat doctor
-bin\macctl.bat test-model hermes-ark-glm52
-bin\macctl.bat test-model hermes-ark-minimax-m3
+```text
+macctl create "修复登录问题" --brief "限制修改 src/auth 并运行测试" --project /path/to/project --mode cautious --cost balanced --workspace-mode auto
+macctl status <goal_id>
+macctl plan <goal_id> plan.json
+macctl revise-plan <goal_id> revised-plan.json
+macctl approve <goal_id> <approval_id>
+macctl approve <goal_id> <approval_id> --reject --response "请缩小修改范围"
+macctl implemented <goal_id>
+macctl verify <goal_id>
+macctl resume <goal_id>
+macctl accept <goal_id>
+macctl budget <goal_id>
+macctl request-budget <goal_id> --max-tokens 300000 --reason "需要补充验证"
+macctl agents
+macctl models
+macctl doctor
+macctl test-model hermes-ark-glm52
 ```
 
 `plan.json` 格式为 `{"summary":"...","steps":[{"title":"..."}]}`。
@@ -74,7 +282,7 @@ bin\macctl.bat test-model hermes-ark-minimax-m3
 `doctor` 会实时检查当前提交、数据库版本、Agent、模型配置、Unreal MCP 连接、
 UE 写锁和最近审计；Web 的“系统状态”页展示同一份脱敏诊断结果。
 
-### 模型路由
+## 模型路由
 
 MAC 将 Agent Runtime 与供应商/模型部署分开。内置 Hermes 模型配置为：
 
@@ -129,8 +337,14 @@ Agent。每个 Run 会按角色、任务复杂度、风险和成本档位冻结�
 
 ## 测试
 
+```powershell
+# Windows
+.\.venv\Scripts\python.exe -m pytest -q
 ```
-.venv\Scripts\python.exe -m pytest tests/ -q
+
+```bash
+# Linux / macOS
+./.venv/bin/python -m pytest -q
 ```
 
 ## 安全说明

@@ -562,6 +562,14 @@ def list_model_profiles(enabled_only: bool = False) -> list[dict]:
     return rows
 
 
+def delete_model_profile(profile_id: str) -> None:
+    with _conn() as conn:
+        conn.execute(
+            "UPDATE model_profiles SET fallback_profile_id = '' "
+            "WHERE fallback_profile_id = ?", (profile_id,))
+        conn.execute("DELETE FROM model_profiles WHERE id = ?", (profile_id,))
+
+
 # ---------- user actions ----------
 
 def create_user_action(goal_id: str, title: str, instructions: str,

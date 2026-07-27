@@ -1,6 +1,5 @@
 # 数据与密钥（绝不提交）
 data/
-data/
 .env
 .env.*
 !.env.example

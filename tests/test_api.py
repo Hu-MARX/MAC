@@ -131,6 +131,62 @@ def test_model_profiles_are_exposed_without_credentials(app):
     asyncio.run(main())
 
 
+def test_user_can_create_update_and_delete_model_profile(app):
+    async def main():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+                transport=transport, base_url="http://test") as client:
+            seed_fake()
+            body = {
+                "name": "Fast coding model",
+                "agent_id": "fake_executor",
+                "provider": "example-provider",
+                "model": "fast-code-v1",
+                "roles": ["executor"],
+                "quality_rank": 3,
+                "cost_rank": 1,
+                "description": "Fast and inexpensive for bounded changes.",
+                "enabled": True,
+            }
+            created = await client.post("/api/model-profiles", json=body)
+            assert created.status_code == 200, created.text
+            profile = created.json()
+            assert profile["id"].startswith("profile_")
+            assert profile["description"] == body["description"]
+
+            body["description"] = "Updated performance description."
+            body["quality_rank"] = 4
+            updated = await client.put(
+                f"/api/model-profiles/{profile['id']}", json=body)
+            assert updated.status_code == 200, updated.text
+            assert updated.json()["quality_rank"] == 4
+
+            deleted = await client.delete(
+                f"/api/model-profiles/{profile['id']}")
+            assert deleted.status_code == 200
+            assert (await client.get("/api/model-profiles")).status_code == 200
+            assert not store.get_model_profile(profile["id"])
+    from mac.engine import store
+    asyncio.run(main())
+
+
+def test_builtin_model_profile_can_be_disabled_but_not_deleted(app):
+    from mac.agents import registry
+    from mac.engine import model_router
+    if not registry.get_agent("hermes"):
+        registry.add_agent("hermes", "Hermes", sys.executable, [])
+    model_router.seed_builtin_profiles()
+
+    async def main():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+                transport=transport, base_url="http://test") as client:
+            response = await client.delete(
+                "/api/model-profiles/hermes-ark-glm52")
+            assert response.status_code == 409
+    asyncio.run(main())
+
+
 def test_restart_marks_interrupted_runs_and_releases_locks():
     from mac.engine import store
     from mac.main import create_app

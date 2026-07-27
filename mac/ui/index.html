@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>MAC — Multi-Agent Collaboration</title>
-<link rel="stylesheet" href="/static/style.css?v=phase22">
+<link rel="stylesheet" href="/static/style.css?v=phase25">
 </head>
 <body>
 <header>
@@ -192,6 +192,58 @@
   </div>
   <div id="agent-cards"></div>
 
+  <h2>模型配置</h2>
+  <p class="muted">把运行 Agent、供应商和模型组合成可供 Master 选择的配置。性能描述会直接提供给 Master，帮助它按任务难度选择模型。</p>
+  <div id="model-profile-cards" class="model-profile-grid"></div>
+  <section id="model-profile-form" class="model-profile-form">
+    <h3>添加或编辑模型配置</h3>
+    <div class="model-profile-fields">
+      <label>显示名称
+        <input id="mp-name" placeholder="例如：Hermes · Kimi K3 高速版">
+      </label>
+      <label>运行 Agent
+        <select id="mp-agent"></select>
+      </label>
+      <label>供应商
+        <input id="mp-provider" list="mp-provider-list" placeholder="例如 kimi-code">
+        <datalist id="mp-provider-list"></datalist>
+      </label>
+      <label>模型
+        <input id="mp-model" list="mp-model-list" placeholder="例如 kimi-code/k3">
+        <datalist id="mp-model-list"></datalist>
+      </label>
+      <label>质量等级
+        <select id="mp-quality">
+          <option value="1">1 · 基础</option><option value="2">2</option>
+          <option value="3" selected>3 · 均衡</option><option value="4">4</option>
+          <option value="5">5 · 最高</option>
+        </select>
+      </label>
+      <label>成本等级
+        <select id="mp-cost">
+          <option value="1">1 · 最便宜</option><option value="2">2</option>
+          <option value="3" selected>3 · 中等</option><option value="4">4</option>
+          <option value="5">5 · 最昂贵</option>
+        </select>
+      </label>
+      <label class="full">模型性能描述
+        <textarea id="mp-description" rows="3" placeholder="例如：速度快、成本低，适合小型代码修改；不建议用于复杂架构设计。"></textarea>
+      </label>
+    </div>
+    <div class="model-profile-options">
+      <span>适用角色：</span>
+      <label><input type="checkbox" data-mp-role="executor" checked> 执行</label>
+      <label><input type="checkbox" data-mp-role="master"> 规划</label>
+      <label><input type="checkbox" data-mp-role="reviewer"> 审查</label>
+      <label><input id="mp-enabled" type="checkbox" checked> 启用</label>
+    </div>
+    <div class="model-profile-actions">
+      <button id="btn-save-model-profile">添加模型配置</button>
+      <button id="btn-cancel-model-profile" hidden>取消编辑</button>
+      <span id="model-profile-feedback" class="muted" role="status"></span>
+    </div>
+  </section>
+
   <h2>添加自定义 Agent</h2>
   <div class="agent-form">
     <input id="af-name" placeholder="名称，如 Claude Code">
@@ -262,6 +314,6 @@
     </div>
   </div>
 </div>
-<script type="module" src="/static/app.js?v=phase22"></script>
+<script type="module" src="/static/app.js?v=phase25"></script>
 </body>
 </html>

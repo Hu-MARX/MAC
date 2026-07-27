@@ -1,8 +1,8 @@
 /* MAC UI logic */
-import { api, initializeApi } from "./api.js?v=phase19";
+import { api, initializeApi } from "./api.js?v=phase25";
 import { connectRealtime } from "./realtime.js?v=phase19";
 import { systemPage } from "./system.js?v=phase19";
-import { agentSettings } from "./agents/settings.js?v=phase23";
+import { agentSettings } from "./agents/settings.js?v=phase24";
 import {
   isStructuredStatus,
   renderStageFocus,
