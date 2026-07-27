@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import json
+import re
 
 
 @dataclass(frozen=True)
@@ -94,15 +95,15 @@ def prepare_run(
         turns = max(turns, 14)
     token_budget = {
         "cost": {
-            "simple": 15_000, "normal": 25_000,
+            "simple": 8_000, "normal": 25_000,
             "risky": 40_000, "complex": 50_000,
         },
         "balanced": {
-            "simple": 25_000, "normal": 40_000,
+            "simple": 12_000, "normal": 40_000,
             "risky": 60_000, "complex": 80_000,
         },
         "quality": {
-            "simple": 40_000, "normal": 60_000,
+            "simple": 20_000, "normal": 60_000,
             "risky": 90_000, "complex": 120_000,
         },
     }.get(cost_profile, {})[complexity]
@@ -126,3 +127,30 @@ def planning_risk(goal: dict) -> str:
         "deploy", "migration", "unreal", "architecture", "refactor",
     )
     return "important" if any(word in text for word in high_assurance) else "safe"
+
+
+def should_use_lightweight_plan(goal: dict) -> bool:
+    """Route clearly bounded, low-risk work without a planning model call."""
+    text = f"{goal.get('title', '')} {goal.get('brief', '')}".lower()
+    if not text.strip() or len(text) > 600:
+        return False
+    high_overhead = (
+        "删除", "迁移", "安全", "权限", "支付", "发布", "部署",
+        "蓝图", "关卡", "unreal", "架构", "重构", "多模块",
+        "分析项目", "全面分析", "审查", "评审", "完整编排", "多 agent",
+        "delete", "migration", "security", "permission", "payment",
+        "deploy", "release", "architecture", "refactor", "review",
+        "analyze project", "audit", "orchestration", "multi-agent",
+    )
+    if any(word in text for word in high_overhead):
+        return False
+    bounded_action = any(word in text for word in (
+        "修改", "修复", "添加", "实现", "测试", "更新",
+        "fix", "add", "implement", "test", "update",
+    ))
+    named_file = bool(re.search(
+        r"[\w.-]+\.(py|js|ts|tsx|jsx|css|html|md|json|ya?ml|toml)\b",
+        text))
+    has_verification = any(word in text for word in (
+        "pytest", "测试", "test", "lint", "构建", "build"))
+    return (bounded_action or named_file) and (named_file or has_verification)

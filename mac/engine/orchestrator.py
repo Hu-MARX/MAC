@@ -122,9 +122,14 @@ class Orchestrator:
         self.schedule_tick(goal_id, "用户恢复目标")
 
     async def resolve_user_action(self, goal_id: str, ua_id: str,
-                                  response: str) -> None:
+                                  response: str) -> bool:
         """用户完成了请求的手动操作，恢复目标执行。"""
-        store.resolve_user_action(ua_id, response)
+        action = store.get_user_action(ua_id)
+        if not action or action["goal_id"] != goal_id:
+            raise KeyError("user action not found")
+        changed = store.resolve_user_action(ua_id, response)
+        if not changed:
+            return False
         store.add_decision(goal_id, 0, "user",
             f"用户完成了手动操作并回复：{response[:500]}")
         goal = store.get("goals", "id", goal_id)
@@ -134,6 +139,7 @@ class Orchestrator:
             self.schedule_tick(goal_id, f"用户完成了手动操作：{response[:100]}")
         await self.events.emit("user_action_resolved", {
             "goal_id": goal_id, "ua_id": ua_id, "response": response})
+        return True
 
     async def stop_goal(self, goal_id: str) -> None:
         for r in store.runs_of_goal(goal_id):

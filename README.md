@@ -14,10 +14,27 @@ python -m venv .venv
 ## 启动
 
 ```
-run.bat          # Windows 双击 / 或 .venv\Scripts\python.exe -m mac.main
+run.bat          # Windows 双击 / 或 .venv\Scripts\python.exe -m mac.launcher
+
+# Ubuntu / macOS（首次安装一次，之后可在任意目录启动）
+chmod +x install.sh
+./install.sh
+mac
 ```
 
-打开 http://127.0.0.1:8420 。`bin\mac.bat` 加入 PATH 后可在任意终端输入 `mac` 启动。
+打开 http://127.0.0.1:8420 。Windows 将 `bin\mac.bat` 加入 PATH 后可在任意终端输入
+`mac`；Ubuntu/macOS 运行 `./install.sh` 后可直接输入 `mac`。安装命令默认放在
+`~/.local/bin`，不需要 sudo；如果该目录尚未加入 PATH，安装脚本会显示需要添加的配置。
+
+关闭最后一个 MAC 网页标签后，如果没有任务正在运行，服务会在 15 秒后自动退出。
+短暂刷新、断网以及多个网页标签不会误触发退出。需要立即关闭时运行
+`stop.bat`。如需让服务持续驻留，可在启动前设置
+`MAC_AUTO_SHUTDOWN_SECONDS=0`。
+
+`restart.bat` 会通过 MAC 自身的运行管理接口执行优雅重启；有任务正在执行时
+默认拒绝重启，避免意外中断。系统状态页也提供“重启 MAC”和“查看服务日志”
+入口。MAC 只管理 `data/runtime/mac.pid` 中登记的自身进程，不会按 Python
+进程名批量结束；启动输出保存在 `data/runtime/server.log`。
 
 ## 用法
 

@@ -1,4 +1,5 @@
 """MAC application entry: FastAPI + static UI + websocket."""
+import asyncio
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -6,7 +7,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import config
-from .agents import registry
+from .agents import installation
 from .api.routes import build_router
 from .api.ws import build_ws_router
 from .engine import model_router, store
@@ -14,22 +15,40 @@ from .engine.dispatcher import Dispatcher
 from .engine.events import EventBus
 from .engine.orchestrator import Orchestrator
 from .engine.structured import StructuredOrchestrator
+from . import runtime
 
-DEFAULT_ROLE_MAP = {"master": "kimi", "executor": "hermes", "reviewer": "opencode"}
+ACTIVE_GOAL_STATES = {
+    "running", "planning", "executing", "verifying",
+}
+
+
+def _has_active_work() -> bool:
+    placeholders = ",".join("?" for _ in ACTIVE_GOAL_STATES)
+    return bool(store.query(
+        f"SELECT id FROM goals WHERE status IN ({placeholders}) LIMIT 1",
+        tuple(ACTIVE_GOAL_STATES)))
+
+
+async def _auto_shutdown_watchdog(app: FastAPI, events: EventBus) -> None:
+    while True:
+        await asyncio.sleep(1)
+        idle = events.seconds_without_clients()
+        if idle is None or idle < config.AUTO_SHUTDOWN_SECONDS:
+            continue
+        if _has_active_work():
+            continue
+        request_shutdown = getattr(app.state, "request_shutdown", None)
+        if callable(request_shutdown):
+            request_shutdown()
+        return
 
 
 def create_app() -> FastAPI:
     config.ensure_dirs()
     store.init_db()
-    registry.sync_presets()
+    installation.scan_and_register()
     # Do not mutate personal CLI MCP configuration on startup. Task-scoped
     # gateways are attached by the dispatcher after explicit authorization.
-    roles = store.get_roles()
-    for role, agent_id in DEFAULT_ROLE_MAP.items():
-        if role not in roles and registry.get_agent(agent_id):
-            store.set_role(role, agent_id)
-    if not store.list_executor_pool() and registry.get_agent("hermes"):
-        store.add_to_executor_pool("hermes")
     # Profiles depend on the runtime being present and the executor pool being
     # established, but they never copy credentials into their own rows.
     model_router.seed_builtin_profiles()
@@ -68,6 +87,10 @@ def create_app() -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         orch.disp.start_watchdog()
+        auto_shutdown_task = None
+        if config.AUTO_SHUTDOWN_SECONDS > 0:
+            auto_shutdown_task = asyncio.create_task(
+                _auto_shutdown_watchdog(app, events))
         for gid in interrupted_goals:
             store.add_decision(gid, 0, "note", "服务重启，自动恢复调度")
             orch.schedule_tick(gid, "服务重启后恢复")
@@ -82,8 +105,16 @@ def create_app() -> FastAPI:
                 orch.structured.schedule_execution(gid)
             else:
                 orch.structured.schedule_verification(gid)
-        yield
-        await orch.disp.shutdown()
+        try:
+            yield
+        finally:
+            if auto_shutdown_task:
+                auto_shutdown_task.cancel()
+                try:
+                    await auto_shutdown_task
+                except asyncio.CancelledError:
+                    pass
+            await orch.disp.shutdown()
 
     app = FastAPI(title="MAC — Multi-Agent Collaboration", lifespan=lifespan)
     app.state.orchestrator = orch
@@ -104,7 +135,19 @@ app = create_app()
 
 def main() -> None:
     import uvicorn
-    uvicorn.run("mac.main:app", host="127.0.0.1", port=8420, reload=False)
+    server = uvicorn.Server(uvicorn.Config(
+        app, host="127.0.0.1", port=8420, reload=False))
+    app.state.request_shutdown = lambda: setattr(
+        server, "should_exit", True)
+    def request_restart() -> None:
+        runtime.schedule_restart()
+        server.should_exit = True
+    app.state.request_restart = request_restart
+    pid = runtime.register_process()
+    try:
+        server.run()
+    finally:
+        runtime.clear_process(pid)
 
 
 if __name__ == "__main__":

@@ -1,4 +1,5 @@
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import sys
 import time
@@ -40,6 +41,26 @@ def test_lifecycle_rejects_invalid_transitions(tmp_path):
         assert "invalid goal transition" in str(exc)
     else:
         raise AssertionError("invalid transition must fail")
+
+
+def test_goal_status_compare_and_set_has_one_winner(tmp_path):
+    goal, _ = make_goal(tmp_path, "awaiting_acceptance")
+
+    def accept_once():
+        return store.transition_goal(
+            goal["id"], "awaiting_acceptance", "accepted", 0, time.time())
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        changed = list(pool.map(lambda _: accept_once(), range(8)))
+
+    assert changed.count(True) == 1
+    assert changed.count(False) == 7
+    transitions = [
+        item for item in store.decisions_of_goal(goal["id"])
+        if item["kind"] == "state"
+        and '"to": "accepted"' in item["content"]
+    ]
+    assert len(transitions) == 1
 
 
 def test_evidence_based_verification_passes(tmp_path):

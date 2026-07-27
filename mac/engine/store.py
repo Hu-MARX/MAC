@@ -389,6 +389,36 @@ def update(table: str, key: str, key_val: str, data: dict) -> None:
         conn.execute(f"UPDATE {table} SET {sets} WHERE {key} = ?", [*data.values(), key_val])
 
 
+def transition_goal(
+        goal_id: str, current: str, target: str,
+        tick: int, ended_at: float | None = None) -> bool:
+    """Atomically transition a goal and append exactly one audit decision."""
+    values = ["status = ?"]
+    params: list = [target]
+    if ended_at is not None:
+        values.append("ended_at = ?")
+        params.append(ended_at)
+    with _conn() as conn:
+        cursor = conn.execute(
+            f"UPDATE goals SET {', '.join(values)} "
+            "WHERE id = ? AND status = ?",
+            (*params, goal_id, current))
+        if cursor.rowcount != 1:
+            return False
+        conn.execute(
+            "INSERT INTO decisions "
+            "(goal_id, tick, kind, content, created_at) "
+            "VALUES (?, ?, 'state', ?, ?)",
+            (
+                goal_id, tick,
+                json.dumps(
+                    {"from": current, "to": target},
+                    ensure_ascii=False),
+                time.time(),
+            ))
+    return True
+
+
 def get(table: str, key: str, key_val: str) -> dict | None:
     with _conn() as conn:
         row = conn.execute(f"SELECT * FROM {table} WHERE {key} = ?", (key_val,)).fetchone()
@@ -557,11 +587,13 @@ def pending_user_actions(goal_id: str) -> list[dict]:
         (goal_id,))
 
 
-def resolve_user_action(ua_id: str, response: str) -> None:
+def resolve_user_action(ua_id: str, response: str) -> bool:
     with _conn() as conn:
-        conn.execute(
-            "UPDATE user_actions SET status = 'done', response = ?, resolved_at = ? WHERE id = ?",
+        cursor = conn.execute(
+            "UPDATE user_actions SET status = 'done', response = ?, "
+            "resolved_at = ? WHERE id = ? AND status = 'pending'",
             (response, time.time(), ua_id))
+    return cursor.rowcount == 1
 
 
 # ---------- task-scoped MCP grants and locks ----------
@@ -744,16 +776,25 @@ def request_approval(goal_id: str, kind: str, request: dict,
     return insert("approvals", row)
 
 
+def resolve_approval_once(
+        approval_id: str, approved: bool,
+        response: str = "") -> tuple[dict | None, bool]:
+    status = "approved" if approved else "rejected"
+    with _conn() as conn:
+        cursor = conn.execute(
+            "UPDATE approvals SET status = ?, response = ?, "
+            "resolved_at = ? WHERE id = ? AND status = 'pending'",
+            (status, response, time.time(), approval_id))
+        row = conn.execute(
+            "SELECT * FROM approvals WHERE id = ?",
+            (approval_id,)).fetchone()
+    return (_row_to_dict(row) if row else None, cursor.rowcount == 1)
+
+
 def resolve_approval(approval_id: str, approved: bool,
                      response: str = "") -> dict | None:
-    row = get("approvals", "id", approval_id)
-    if not row or row["status"] != "pending":
-        return row
-    update("approvals", "id", approval_id, {
-        "status": "approved" if approved else "rejected",
-        "response": response, "resolved_at": time.time(),
-    })
-    return get("approvals", "id", approval_id)
+    row, _ = resolve_approval_once(approval_id, approved, response)
+    return row
 
 
 def approvals_of_goal(goal_id: str) -> list[dict]:
@@ -778,6 +819,21 @@ def add_verification(goal_id: str, step_id: str, criterion_type: str,
         "created_at": time.time(),
     }
     return insert("verifications", row)
+
+
+def resolve_verification_once(
+        verification_id: str, passed: bool,
+        response: str = "") -> tuple[dict | None, bool]:
+    status = "passed" if passed else "failed"
+    with _conn() as conn:
+        cursor = conn.execute(
+            "UPDATE verifications SET status = ?, output = ? "
+            "WHERE id = ? AND status = 'pending'",
+            (status, response[-20000:], verification_id))
+        row = conn.execute(
+            "SELECT * FROM verifications WHERE id = ?",
+            (verification_id,)).fetchone()
+    return (_row_to_dict(row) if row else None, cursor.rowcount == 1)
 
 
 def verifications_of_goal(goal_id: str) -> list[dict]:

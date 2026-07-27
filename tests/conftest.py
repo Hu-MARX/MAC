@@ -15,6 +15,15 @@ def isolated_data(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "DATA_DIR", data)
     monkeypatch.setattr(config, "DB_PATH", data / "mac.db")
     monkeypatch.setattr(config, "WORKSPACES", data / "workspaces")
+    monkeypatch.setattr(config, "RUNTIME_DIR", data / "runtime")
+    monkeypatch.setattr(config, "PID_PATH", data / "runtime" / "mac.pid")
+    monkeypatch.setattr(
+        config, "SERVER_LOG_PATH", data / "runtime" / "server.log")
+    monkeypatch.setattr(
+        config, "SERVER_ERROR_LOG_PATH",
+        data / "runtime" / "server-error.log")
+    monkeypatch.setattr(
+        config, "RESTART_LOG_PATH", data / "runtime" / "restart.log")
     monkeypatch.setattr(config, "STALL_SECONDS", 1)
     monkeypatch.setattr(config, "MAX_TICKS", 30)
     config.ensure_dirs()

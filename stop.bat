@@ -1,5 +1,4 @@
 @echo off
+cd /d %~dp0
 echo Stopping MAC server...
-for /f "tokens=5" %%a in ('netstat -ano ^| findstr "LISTENING" ^| findstr ":8420"') do taskkill /F /PID %%a >nul 2>&1
-echo Done.
-pause
+powershell -NoProfile -Command "try { Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:8420/api/system/shutdown' -ContentType 'application/json' -Body '{\"force\":false}' -TimeoutSec 5 | Out-Null; Write-Host 'Shutdown requested.' } catch { Write-Host ('Could not stop MAC safely: ' + $_.Exception.Message); exit 1 }"

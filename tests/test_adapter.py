@@ -149,6 +149,23 @@ def test_unified_adapter_detection_and_probe(monkeypatch):
     assert adapter.get_adapter("other-agent").controlled_mcp is False
 
 
+def test_resolve_windows_powershell_shim(monkeypatch):
+    def which(command):
+        if command == "codex":
+            return r"C:\Users\me\AppData\Roaming\npm\codex.ps1"
+        if command == "pwsh":
+            return r"C:\Program Files\PowerShell\7\pwsh.exe"
+        return None
+
+    monkeypatch.setattr(adapter.shutil, "which", which)
+    argv = adapter.resolve_executable(["codex", "exec", "-"])
+    assert argv == [
+        r"C:\Program Files\PowerShell\7\pwsh.exe",
+        "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+        r"C:\Users\me\AppData\Roaming\npm\codex.ps1", "exec", "-",
+    ]
+
+
 def test_adapter_classifies_provider_connection_failure():
     impl = adapter.get_adapter("kimi")
     assert impl.classify_error(

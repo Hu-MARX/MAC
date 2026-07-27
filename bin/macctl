@@ -1,0 +1,25 @@
+#!/usr/bin/env sh
+set -eu
+
+target=$0
+while [ -L "$target" ]; do
+    directory=$(CDPATH= cd -- "$(dirname -- "$target")" && pwd)
+    target=$(readlink "$target")
+    case "$target" in
+        /*) ;;
+        *) target="$directory/$target" ;;
+    esac
+done
+BIN_DIR=$(CDPATH= cd -- "$(dirname -- "$target")" && pwd)
+MAC_HOME=$(CDPATH= cd -- "$BIN_DIR/.." && pwd)
+PYTHON="$MAC_HOME/.venv/bin/python"
+
+if [ ! -x "$PYTHON" ]; then
+    echo "MAC virtual environment is missing. Run $MAC_HOME/install.sh first." >&2
+    exit 1
+fi
+
+cd "$MAC_HOME"
+export PYTHONUTF8=1
+export PYTHONIOENCODING=utf-8
+exec "$PYTHON" -m mac.cli "$@"

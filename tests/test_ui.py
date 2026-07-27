@@ -1,0 +1,208 @@
+from pathlib import Path
+
+
+UI_DIR = Path(__file__).resolve().parent.parent / "mac" / "ui"
+
+
+def test_legacy_control_binding_cannot_override_structured_actions():
+    script = (UI_DIR / "app.js").read_text(encoding="utf-8")
+    actions = (
+        UI_DIR / "goals" / "actions.js").read_text(encoding="utf-8")
+
+    assert 'querySelectorAll(".controls button")' not in script
+    assert (
+        'querySelectorAll(".goal-head .controls button[data-act]")'
+        in script
+    )
+    assert 'select("#btn-v2-accept").onclick' in actions
+
+
+def test_accept_button_stays_available_after_acceptance():
+    app = (UI_DIR / "app.js").read_text(encoding="utf-8")
+    actions = (
+        UI_DIR / "goals" / "actions.js").read_text(encoding="utf-8")
+
+    assert '["awaiting_acceptance", "accepted"].includes(g.status)' in app
+    assert 'button.dataset.goalStatus === "accepted"' in actions
+
+
+def test_manual_verification_uses_the_rendered_goal_id():
+    script = (UI_DIR / "app.js").read_text(encoding="utf-8")
+
+    assert (
+        "`/api/v2/goals/${g.id}/verifications/${verification.id}`"
+        in script
+    )
+    assert (
+        "`/api/v2/goals/${currentGoalId}/verifications/"
+        "${verification.id}`"
+        not in script
+    )
+
+
+def test_user_action_modal_closes_only_after_success():
+    script = (UI_DIR / "app.js").read_text(encoding="utf-8")
+    submit_handler = script.split('$("#ua-submit").onclick', 1)[1].split(
+        '$("#ua-skip").onclick', 1)[0]
+
+    assert submit_handler.index("await api.send") < submit_handler.index(
+        "hideUserActionModal()"
+    )
+    assert "输入内容已保留" in submit_handler
+
+
+def test_frontend_checks_protocol_before_mutations():
+    script = (UI_DIR / "api.js").read_text(encoding="utf-8")
+
+    assert "const UI_PROTOCOL_VERSION = 2" in script
+    assert 'request("GET", "/api/meta")' in script
+    assert "await compatibilityPromise" in script
+    assert "PROTOCOL_MISMATCH" in script
+
+
+def test_requests_are_bounded_and_websocket_reconnects_with_backoff():
+    api_script = (UI_DIR / "api.js").read_text(encoding="utf-8")
+    realtime_script = (UI_DIR / "realtime.js").read_text(encoding="utf-8")
+
+    assert "new AbortController()" in api_script
+    assert "REQUEST_TIMEOUT" in api_script
+    assert (
+        'location.protocol === "https:" ? "wss" : "ws"'
+        in realtime_script
+    )
+    assert "Math.min(30000" in realtime_script
+
+
+def test_goal_detail_drops_out_of_order_responses():
+    script = (UI_DIR / "app.js").read_text(encoding="utf-8")
+
+    assert "const requestSequence = ++detailRequestSequence" in script
+    assert "requestSequence !== detailRequestSequence" in script
+
+
+def test_api_errors_use_non_blocking_page_notice():
+    script = (UI_DIR / "api.js").read_text(encoding="utf-8")
+    notifications = (
+        UI_DIR / "notifications.js").read_text(encoding="utf-8")
+    html = (UI_DIR / "index.html").read_text(encoding="utf-8")
+
+    assert 'id="app-notice"' in html
+    assert "function notify" in notifications
+    send_handler = script.split("async send(", 1)[1].split(
+        "\n  },\n};", 1)[0]
+    assert "notify(" in send_handler
+    assert "alert(" not in send_handler
+
+
+def test_frontend_foundations_are_real_es_modules():
+    html = (UI_DIR / "index.html").read_text(encoding="utf-8")
+    app = (UI_DIR / "app.js").read_text(encoding="utf-8")
+
+    assert '<script type="module"' in html
+    assert 'from "./api.js?v=phase19"' in app
+    assert 'from "./realtime.js?v=phase19"' in app
+    assert 'from "./workflow.js?v=phase19"' in app
+
+
+def test_workflow_maps_internal_states_to_chinese_stages():
+    workflow = (UI_DIR / "workflow.js").read_text(encoding="utf-8")
+    app = (UI_DIR / "app.js").read_text(encoding="utf-8")
+    html = (UI_DIR / "index.html").read_text(encoding="utf-8")
+
+    assert 'awaiting_acceptance: ["等待最终确认", 4]' in workflow
+    assert 'accepted: ["已完成", 5]' in workflow
+    assert "renderWorkflow($(\"#goal-workflow\"), g.status)" in app
+    assert "statusLabel(g.status)" in app
+    assert 'id="goal-workflow"' in html
+
+
+def test_goal_modules_hide_list_runs_and_action_implementations():
+    app = (UI_DIR / "app.js").read_text(encoding="utf-8")
+    actions = (
+        UI_DIR / "goals" / "actions.js").read_text(encoding="utf-8")
+    runs = (UI_DIR / "goals" / "runs.js").read_text(encoding="utf-8")
+    goal_list = (UI_DIR / "goals" / "list.js").read_text(encoding="utf-8")
+
+    assert "renderGoalList(goals" in app
+    assert "runViews.renderRuns(d.runs)" in app
+    assert "bindStructuredActions({" in app
+    assert "export function bindStructuredActions" in actions
+    assert "export const runViews" in runs
+    assert "export function renderGoalList" in goal_list
+    assert "$(\"#btn-v2-accept\").onclick" not in app
+
+
+def test_goal_list_supports_search_status_filter_and_pagination():
+    goal_list = (UI_DIR / "goals" / "list.js").read_text(encoding="utf-8")
+    html = (UI_DIR / "index.html").read_text(encoding="utf-8")
+
+    assert "const PAGE_SIZE = 10" in goal_list
+    assert "filteredGoals()" in goal_list
+    assert 'id="goal-search"' in html
+    assert 'id="goal-status-filter"' in html
+    assert 'id="goal-page-next"' in html
+
+
+def test_agent_settings_coordination_is_isolated_from_app():
+    app = (UI_DIR / "app.js").read_text(encoding="utf-8")
+    settings = (
+        UI_DIR / "agents" / "settings.js").read_text(encoding="utf-8")
+
+    assert 'from "./agents/settings.js?v=phase23"' in app
+    assert "agentSettings.bind({ cardRenderer: renderAgentCard })" in app
+    assert "async function renderRoles" not in app
+    assert "async function renderPool" in settings
+    assert "export const agentSettings" in settings
+
+
+def test_agent_settings_support_filtering_and_serial_batch_test():
+    app = (UI_DIR / "app.js").read_text(encoding="utf-8")
+    settings = (
+        UI_DIR / "agents" / "settings.js").read_text(encoding="utf-8")
+    html = (UI_DIR / "index.html").read_text(encoding="utf-8")
+
+    assert 'id="agent-search"' in html
+    assert 'id="agent-availability-filter"' in html
+    assert 'id="btn-scan-agents"' in html
+    assert 'id="btn-test-visible-agents"' in html
+    assert "function visibleAgents()" in settings
+    assert 'api.send("POST", "/api/agents/scan")' in settings
+    assert "for (let index = 0; index < targets.length; index += 1)" in settings
+    assert "Promise.all(targets" not in settings
+    assert "card.dataset.agentId = a.id" in app
+
+
+def test_current_stage_guidance_is_rendered():
+    workflow = (UI_DIR / "workflow.js").read_text(encoding="utf-8")
+    app = (UI_DIR / "app.js").read_text(encoding="utf-8")
+    html = (UI_DIR / "index.html").read_text(encoding="utf-8")
+
+    assert "const STAGE_GUIDANCE" in workflow
+    assert "export function renderStageFocus" in workflow
+    assert 'id="goal-stage-focus"' in html
+    assert 'renderStageFocus($("#goal-stage-focus"), g.status)' in app
+
+
+def test_system_page_exposes_safe_restart_and_runtime_logs():
+    app = (UI_DIR / "app.js").read_text(encoding="utf-8")
+    system = (UI_DIR / "system.js").read_text(encoding="utf-8")
+    html = (UI_DIR / "index.html").read_text(encoding="utf-8")
+
+    assert 'id="btn-system-restart"' in html
+    assert 'id="system-runtime-log"' in html
+    assert '"/api/system/runtime?tail=200"' in system
+    assert '"/api/system/restart", { force: false }' in system
+    assert "observedOffline" in system
+    assert "systemPage.bind()" in app
+
+
+def test_system_audit_is_cursor_paginated_in_its_own_module():
+    app = (UI_DIR / "app.js").read_text(encoding="utf-8")
+    system = (UI_DIR / "system.js").read_text(encoding="utf-8")
+    html = (UI_DIR / "index.html").read_text(encoding="utf-8")
+
+    assert 'from "./system.js?v=phase19"' in app
+    assert "function loadSystemStatus" not in app
+    assert 'api.get(`/api/system/audit${query}`)' in system
+    assert "next_cursor" in system
+    assert 'id="btn-system-audit-more"' in html

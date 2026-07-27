@@ -29,6 +29,15 @@ def _commit() -> str:
         return "unknown"
 
 
+def runtime_meta() -> dict:
+    """Small, dependency-free handshake used before browser mutations."""
+    return {
+        "protocol_version": config.API_PROTOCOL_VERSION,
+        "commit": _commit(),
+        "schema_version": store.schema_version(),
+    }
+
+
 def _agents() -> list[dict]:
     result = []
     for row in store.list_agents():
@@ -47,18 +56,40 @@ def _agents() -> list[dict]:
     return result
 
 
-def _recent_audit(limit: int = 50) -> list[dict]:
+def audit_page(
+        *, cursor: int | None = None, limit: int = 25) -> dict:
+    """Return one sanitized, stable page ordered newest first."""
+    page_size = max(1, min(limit, 100))
+    where = "WHERE id < ?" if cursor else ""
+    params = (cursor, page_size + 1) if cursor else (page_size + 1,)
     rows = store.query(
         "SELECT id, goal_id, run_id, server_name, tool_name, access, "
         "arguments, outcome, detail, created_at FROM mcp_audit "
-        "ORDER BY id DESC LIMIT ?", (max(1, min(limit, 200)),))
+        f"{where} ORDER BY id DESC LIMIT ?", params)
+    has_more = len(rows) > page_size
+    rows = rows[:page_size]
     for row in rows:
         try:
             row["arguments"] = json.loads(row.get("arguments") or "{}")
         except (TypeError, ValueError):
             row["arguments"] = {}
         row["arguments"] = _redact(row["arguments"])
-    return rows
+    return {
+        "items": rows,
+        "has_more": has_more,
+        "next_cursor": rows[-1]["id"] if has_more and rows else None,
+    }
+
+
+def _audit_summary() -> dict:
+    rows = store.query(
+        "SELECT COUNT(*) AS total, MAX(created_at) AS latest_at "
+        "FROM mcp_audit")
+    row = rows[0] if rows else {}
+    return {
+        "total": int(row.get("total") or 0),
+        "latest_at": row.get("latest_at"),
+    }
 
 
 def _redact(value):
@@ -110,8 +141,7 @@ async def snapshot(live: bool = False) -> dict:
     profiles = store.list_model_profiles(enabled_only=True)
     return {
         "app": {
-            "commit": _commit(),
-            "schema_version": store.schema_version(),
+            **runtime_meta(),
             "python": platform.python_version(),
             "data_dir": str(config.DATA_DIR.resolve()),
             "database": str(config.DB_PATH.resolve()),
@@ -127,5 +157,5 @@ async def snapshot(live: bool = False) -> dict:
             "enabled": profile.get("enabled", False),
         } for profile in profiles],
         "resource_locks": locks,
-        "recent_mcp_audit": _recent_audit(),
+        "audit_summary": _audit_summary(),
     }

@@ -1,4 +1,5 @@
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 from mac.agents import registry
 from mac.engine import store
@@ -155,3 +156,30 @@ def test_mcp_write_requires_mode_approval():
         token, UNREAL_SERVER, "spawn_actor", "write",
         {"name": "ApprovedActor"}, write_approved=True)
     policy.complete(auth, "succeeded")
+
+
+def test_approval_resolution_has_one_concurrent_winner():
+    approval = store.request_approval(
+        "goal_atomic", "step", {"step_id": "step_atomic"})
+
+    def approve_once():
+        return store.resolve_approval_once(
+            approval["id"], True, "approved concurrently")[1]
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        changed = list(pool.map(lambda _: approve_once(), range(8)))
+
+    assert changed.count(True) == 1
+    assert changed.count(False) == 7
+    assert store.get("approvals", "id", approval["id"])["status"] == (
+        "approved")
+
+
+def test_user_action_resolution_is_idempotent():
+    action = store.create_user_action(
+        "goal_action", "manual action", "do something")
+
+    assert store.resolve_user_action(action["id"], "done") is True
+    assert store.resolve_user_action(action["id"], "duplicate") is False
+    resolved = store.get_user_action(action["id"])
+    assert resolved["response"] == "done"

@@ -145,3 +145,28 @@ def test_reviewer_failure_returns_feedback_to_executor(tmp_path):
         "executor", "reviewer", "executor", "reviewer"]
     assert "Reviewer 反馈" in fake.dispatched[2][3]
     assert store.get("goals", "id", "g_struct")["status"] == "awaiting_acceptance"
+
+
+def test_simple_safe_task_skips_model_planning(tmp_path):
+    insert_goal(tmp_path)
+    store.update("goals", "id", "g_struct", {
+        "title": "修复加法边界",
+        "brief": "只修改 safe_math.py 并运行现有 pytest",
+        "cost_profile": "balanced",
+    })
+    fake = FakeOrchestrator("")
+    master_calls = []
+
+    async def unexpected_master(*args, **kwargs):
+        master_calls.append(True)
+        return ""
+
+    fake._invoke_master = unexpected_master
+    runner = StructuredOrchestrator(fake)
+
+    asyncio.run(runner.generate_plan("g_struct"))
+
+    plan = store.plan_detail("g_struct")
+    assert master_calls == []
+    assert plan["complexity"] == "simple"
+    assert [step["role"] for step in plan["steps"]] == ["executor"]

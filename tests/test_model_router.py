@@ -63,3 +63,30 @@ def test_profile_overlays_invocation_without_mutating_agent():
     assert invocation["provider"] == "volcark-plan"
     assert invocation["model"] == "glm-5.2"
     assert registry.get_agent("hermes")["model"] == ""
+
+
+def test_lightweight_route_is_conservative():
+    assert run_policy.should_use_lightweight_plan({
+        "title": "修复加法边界",
+        "brief": "只修改 safe_math.py 并运行 pytest",
+    })
+    assert not run_policy.should_use_lightweight_plan({
+        "title": "分析 Unreal 项目架构",
+        "brief": "全面审查并给出重构方案",
+    })
+    assert not run_policy.should_use_lightweight_plan({
+        "title": "帮我处理一下",
+        "brief": "看看有什么问题",
+    })
+    assert not run_policy.should_use_lightweight_plan({
+        "title": "公开接口完整编排验收",
+        "brief": "实现带类型边界检查的加法函数和测试",
+    })
+
+
+def test_simple_executor_has_cost_bounded_budget():
+    policy = run_policy.prepare_run(
+        {"cost_profile": "balanced"}, "executor",
+        risk="safe", complexity="simple")
+
+    assert policy.token_budget == 12_000

@@ -1,0 +1,69 @@
+#!/usr/bin/env sh
+set -eu
+
+resolve_script() {
+    target=$1
+    while [ -L "$target" ]; do
+        directory=$(CDPATH= cd -- "$(dirname -- "$target")" && pwd)
+        target=$(readlink "$target")
+        case "$target" in
+            /*) ;;
+            *) target="$directory/$target" ;;
+        esac
+    done
+    CDPATH= cd -- "$(dirname -- "$target")" && pwd
+}
+
+BIN_DIR=$(resolve_script "$0")
+MAC_HOME=$(CDPATH= cd -- "$BIN_DIR/.." && pwd)
+PYTHON="$MAC_HOME/.venv/bin/python"
+URL=${MAC_URL:-http://127.0.0.1:8420}
+
+if [ "${1:-}" = "--help" ] || [ "${1:-}" = "-h" ]; then
+    cat <<'EOF'
+Usage: mac
+
+Start MAC and open its web interface. Run this command from any directory
+after installing it with ./install.sh.
+
+Environment:
+  MAC_URL                    Web address (default http://127.0.0.1:8420)
+  MAC_AUTO_SHUTDOWN_SECONDS  Idle shutdown delay; 0 keeps MAC running
+EOF
+    exit 0
+fi
+
+if [ ! -x "$PYTHON" ]; then
+    echo "MAC virtual environment is missing: $PYTHON" >&2
+    echo "Run $MAC_HOME/install.sh first." >&2
+    exit 1
+fi
+
+PID_FILE="$MAC_HOME/data/runtime/mac.pid"
+if [ -f "$PID_FILE" ]; then
+    pid=$(cat "$PID_FILE" 2>/dev/null || true)
+    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+        echo "MAC is already running at $URL"
+        if command -v xdg-open >/dev/null 2>&1; then
+            xdg-open "$URL" >/dev/null 2>&1 &
+        elif command -v open >/dev/null 2>&1; then
+            open "$URL" >/dev/null 2>&1 &
+        fi
+        exit 0
+    fi
+fi
+
+(
+    sleep 2
+    if command -v xdg-open >/dev/null 2>&1; then
+        xdg-open "$URL" >/dev/null 2>&1 || true
+    elif command -v open >/dev/null 2>&1; then
+        open "$URL" >/dev/null 2>&1 || true
+    fi
+) &
+
+cd "$MAC_HOME"
+export PYTHONUTF8=1
+export PYTHONIOENCODING=utf-8
+echo "Starting MAC at $URL (Ctrl+C stops the server)"
+exec "$PYTHON" -m mac.launcher

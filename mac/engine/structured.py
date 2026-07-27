@@ -6,7 +6,8 @@ from pathlib import Path
 
 from ..agents import adapter, registry
 from . import context_pack, lifecycle, model_router, prompts, store
-from .run_policy import planning_risk, prepare_run
+from .run_policy import (
+    planning_risk, prepare_run, should_use_lightweight_plan)
 
 COMPLEXITIES = {"simple", "normal", "risky", "complex"}
 RISKS = {"safe", "important", "destructive", "external"}
@@ -48,9 +49,10 @@ class StructuredOrchestrator:
             goal = store.get("goals", "id", goal_id)
             if not goal or goal["status"] != "planning":
                 return
-            master = self.orch._resolve_agent("master")
             parsed = None
-            if master:
+            lightweight = should_use_lightweight_plan(goal)
+            master = self.orch._resolve_agent("master")
+            if master and not lightweight:
                 prompt = prompts.structured_plan_prompt(
                     goal, self.orch._get_executor_pool_agents(),
                     model_router.prompt_catalog())
@@ -61,8 +63,10 @@ class StructuredOrchestrator:
                     goal, prompt, 0,
                     profile["id"] if profile else "", reason, risk)
                 parsed = prompts.parse_structured_plan(result)
-            spec = self._normalize_plan(
-                goal, parsed or self._fallback_plan(goal))
+            raw_plan = (
+                self._lightweight_plan(goal)
+                if lightweight else parsed or self._fallback_plan(goal))
+            spec = self._normalize_plan(goal, raw_plan)
             plan = store.create_plan(
                 goal_id, spec["summary"], spec["steps"],
                 complexity=spec["complexity"])
@@ -72,6 +76,10 @@ class StructuredOrchestrator:
                 {"plan_id": plan["id"], "version": plan["version"],
                  "complexity": plan["complexity"]},
                 scope="task")
+            if lightweight:
+                store.add_decision(
+                    goal_id, 0, "cost_route",
+                    "轻量直达：任务边界明确且风险低，已跳过模型规划与模型审查。")
 
     async def execute(self, goal_id: str) -> None:
         lock = self._locks.setdefault(goal_id, asyncio.Lock())
@@ -387,6 +395,25 @@ class StructuredOrchestrator:
         return {
             "summary": "根据需求完成实现并提供可验证证据",
             "complexity": complexity, "steps": [step],
+        }
+
+    def _lightweight_plan(self, goal: dict) -> dict:
+        step = {
+            "title": "直接实现并验证",
+            "description": goal["brief"] or goal["title"],
+            "role": "executor", "risk": "safe", "agent_id": "",
+            "parallel_group": "", "allowed_paths": [],
+            "model_profile_id": "", "selection_reason": (
+                "轻量直达：跳过 Master，使用单个低成本 Executor"),
+            "verification_commands": [],
+            "acceptance_criteria": (
+                [{"type": "git_diff_scope"}]
+                if goal.get("workspace_mode") == "worktree" else []),
+        }
+        return {
+            "summary": "轻量直达：单个 Executor 实现并由本地证据验证",
+            "complexity": "simple",
+            "steps": [step],
         }
 
     @staticmethod

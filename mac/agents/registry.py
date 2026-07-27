@@ -38,6 +38,27 @@ def sync_presets() -> None:
                       p.get("env", {}), p.get("notes", ""), p.get("format", ""))
 
 
+def upsert_discovered_preset(preset: dict, executable: str) -> dict:
+    """Register a supported preset using its discovered executable path."""
+    agent_id = preset["id"]
+    data = {
+        "name": preset["name"],
+        "cli": executable,
+        "args": json.dumps(preset.get("args", []), ensure_ascii=False),
+        "env": json.dumps(preset.get("env", {}), ensure_ascii=False),
+        "format": preset.get("format", ""),
+        "notes": preset.get("notes", ""),
+    }
+    if store.get("agents", "id", agent_id):
+        store.update("agents", "id", agent_id, data)
+    else:
+        add_agent(
+            agent_id, preset["name"], executable, preset.get("args", []),
+            preset.get("env", {}), preset.get("notes", ""),
+            preset.get("format", ""))
+    return get_agent(agent_id)
+
+
 def add_agent(agent_id: str, name: str, cli: str, args: list, env: dict | None = None,
               notes: str = "", fmt: str = "", **extra) -> dict:
     data = {

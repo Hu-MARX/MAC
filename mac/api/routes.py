@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 import shutil
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 from ..agents import registry
@@ -120,6 +120,10 @@ class VerificationResolveIn(BaseModel):
     response: str = ""
 
 
+class RestartIn(BaseModel):
+    force: bool = False
+
+
 def _validate_plan_steps(steps: list[dict]) -> None:
     if not steps or any(not step.get("title") for step in steps):
         raise HTTPException(400, "plan requires titled steps")
@@ -141,10 +145,69 @@ def _validate_plan_steps(steps: list[dict]) -> None:
 def build_router(orch: Orchestrator) -> APIRouter:
     router = APIRouter(prefix="/api")
 
+    @router.get("/meta")
+    def runtime_meta():
+        from ..engine.system_status import runtime_meta as snapshot_meta
+        return snapshot_meta()
+
     @router.get("/system/status")
     async def system_status(live: bool = False):
         from ..engine.system_status import snapshot
         return await snapshot(live=live)
+
+    @router.get("/system/audit")
+    def system_audit(cursor: int | None = None, limit: int = 25):
+        from ..engine.system_status import audit_page
+        return audit_page(cursor=cursor, limit=limit)
+
+    @router.get("/system/runtime")
+    def system_runtime(tail: int = 120):
+        from ..runtime import runtime_snapshot
+        return runtime_snapshot(tail)
+
+    @router.post("/system/restart", status_code=202)
+    def restart_system(body: RestartIn, request: Request):
+        active = store.query(
+            "SELECT id, title FROM goals WHERE status IN "
+            "('running','planning','executing','verifying') LIMIT 5")
+        if active and not body.force:
+            raise HTTPException(
+                409,
+                {
+                    "message": "active tasks prevent restart",
+                    "goals": [
+                        {"id": item["id"], "title": item["title"]}
+                        for item in active
+                    ],
+                })
+        restart = getattr(request.app.state, "request_restart", None)
+        if not callable(restart):
+            raise HTTPException(
+                503, "restart is unavailable in this server mode")
+        restart()
+        return {"ok": True, "message": "MAC is restarting"}
+
+    @router.post("/system/shutdown", status_code=202)
+    def shutdown_system(body: RestartIn, request: Request):
+        active = store.query(
+            "SELECT id, title FROM goals WHERE status IN "
+            "('running','planning','executing','verifying') LIMIT 5")
+        if active and not body.force:
+            raise HTTPException(
+                409,
+                {
+                    "message": "active tasks prevent shutdown",
+                    "goals": [
+                        {"id": item["id"], "title": item["title"]}
+                        for item in active
+                    ],
+                })
+        shutdown = getattr(request.app.state, "request_shutdown", None)
+        if not callable(shutdown):
+            raise HTTPException(
+                503, "shutdown is unavailable in this server mode")
+        shutdown()
+        return {"ok": True, "message": "MAC is shutting down"}
 
     # ---------- agents ----------
 
@@ -172,6 +235,11 @@ def build_router(orch: Orchestrator) -> APIRouter:
     @router.get("/agents")
     def list_agents():
         return [_public(registry.get_agent(a["id"])) for a in store.list_agents()]
+
+    @router.post("/agents/scan")
+    def scan_agents():
+        from ..agents import installation
+        return installation.scan_and_register()
 
     @router.post("/agents")
     def create_agent(body: AgentIn):
@@ -510,8 +578,12 @@ def build_router(orch: Orchestrator) -> APIRouter:
 
     @router.post("/goals/{goal_id}/user-actions/{ua_id}/resolve")
     async def resolve_user_action(goal_id: str, ua_id: str, body: UserActionResolveIn):
-        await orch.resolve_user_action(goal_id, ua_id, body.response)
-        return {"ok": True}
+        try:
+            changed = await orch.resolve_user_action(
+                goal_id, ua_id, body.response)
+        except KeyError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        return {"ok": True, "duplicate": not changed}
 
     # ---------- MCP 模式：主 agent 工具调用入口 ----------
 
@@ -799,8 +871,10 @@ def build_router(orch: Orchestrator) -> APIRouter:
             raise HTTPException(
                 409, f"approval already resolved as {approval['status']}")
         if approval["kind"] == "budget":
-            resolved = store.resolve_approval(
+            resolved, changed = store.resolve_approval_once(
                 approval_id, body.approved, body.response)
+            if not changed:
+                return _structured_goal_detail(goal_id)
             if body.approved:
                 request = json.loads(approval.get("request") or "{}")
                 proposed = request.get("proposed") or {}
@@ -820,7 +894,10 @@ def build_router(orch: Orchestrator) -> APIRouter:
                 })
             return _structured_goal_detail(goal_id)
         if approval["kind"] == "plan_revision" and not body.approved:
-            store.resolve_approval(approval_id, False, body.response)
+            _, changed = store.resolve_approval_once(
+                approval_id, False, body.response)
+            if not changed:
+                return _structured_goal_detail(goal_id)
             latest = store.plan_detail(goal_id)
             if latest:
                 store.update("plans", "id", latest["id"], {"status": "rejected"})
@@ -849,10 +926,12 @@ def build_router(orch: Orchestrator) -> APIRouter:
             store.update("approvals", "id", approval_id, {"kind": "plan"})
             approval["kind"] = "plan"
         if approval["kind"] != "plan":
-            resolved = store.resolve_approval(
+            resolved, changed = store.resolve_approval_once(
                 approval_id, body.approved, body.response)
             if resolved is None:
                 raise HTTPException(404, "approval not found")
+            if not changed:
+                return _structured_goal_detail(goal_id)
             detail = _structured_goal_detail(goal_id)
             if body.approved and approval["kind"] == "step":
                 orch.structured.schedule_execution(goal_id)
@@ -876,7 +955,9 @@ def build_router(orch: Orchestrator) -> APIRouter:
         from ..engine import lifecycle
         try:
             lifecycle.transition(goal_id, "implemented")
-        except (KeyError, ValueError) as exc:
+        except KeyError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
         return _structured_goal_detail(goal_id)
 
@@ -909,9 +990,16 @@ def build_router(orch: Orchestrator) -> APIRouter:
     @router.post("/v2/goals/{goal_id}/accept")
     async def accept_structured_goal(goal_id: str):
         from ..engine import lifecycle
+        goal = store.get("goals", "id", goal_id)
+        if not goal:
+            raise HTTPException(404, "goal not found")
+        # This user command may be delivered again after a slow response,
+        # browser retry, or double click.
+        if goal["status"] == "accepted":
+            return _structured_goal_detail(goal_id)
         try:
             lifecycle.transition(goal_id, "accepted")
-        except (KeyError, ValueError) as exc:
+        except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
         return _structured_goal_detail(goal_id)
 
@@ -927,10 +1015,16 @@ def build_router(orch: Orchestrator) -> APIRouter:
                 or verification["criterion_type"] not in (
                     "manual", "pie", "visual")):
             raise HTTPException(404, "manual verification not found")
-        store.update("verifications", "id", verification_id, {
-            "status": "passed" if body.passed else "failed",
-            "output": body.response,
-        })
+        resolved, changed = store.resolve_verification_once(
+            verification_id, body.passed, body.response)
+        if not changed:
+            desired = "passed" if body.passed else "failed"
+            if resolved and resolved["status"] == desired:
+                return _structured_goal_detail(goal_id)
+            raise HTTPException(
+                409,
+                f"verification already resolved as "
+                f"{resolved['status'] if resolved else 'missing'}")
         goal = store.get("goals", "id", goal_id)
         if goal and goal["status"] == "waiting_user":
             lifecycle.transition(goal_id, "verifying")

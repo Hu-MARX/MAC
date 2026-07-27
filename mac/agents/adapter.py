@@ -168,6 +168,14 @@ def resolve_executable(argv: list[str]) -> list[str]:
         argv = [resolved, *argv[1:]]
         if resolved.lower().endswith((".cmd", ".bat")):
             argv = ["cmd.exe", "/c", *argv]
+        elif resolved.lower().endswith(".ps1"):
+            powershell = (
+                shutil.which("pwsh") or shutil.which("powershell.exe")
+                or "powershell.exe")
+            argv = [
+                powershell, "-NoProfile", "-ExecutionPolicy", "Bypass",
+                "-File", *argv,
+            ]
     return argv
 
 

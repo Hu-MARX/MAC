@@ -32,15 +32,19 @@ def transition(goal_id: str, target: str) -> dict:
         return goal
     if target not in TRANSITIONS.get(current, set()):
         raise ValueError(f"invalid goal transition: {current} -> {target}")
-    values = {"status": target}
+    ended_at = None
     if target in TERMINAL:
         import time
-        values["ended_at"] = time.time()
-    store.update("goals", "id", goal_id, values)
-    store.add_decision(
-        goal_id, goal.get("tick_count", 0), "state",
-        {"from": current, "to": target})
-    return store.get("goals", "id", goal_id)
+        ended_at = time.time()
+    changed = store.transition_goal(
+        goal_id, current, target, goal.get("tick_count", 0), ended_at)
+    latest = store.get("goals", "id", goal_id)
+    if changed or (latest and latest["status"] == target):
+        return latest
+    latest_status = latest["status"] if latest else "missing"
+    raise ValueError(
+        f"concurrent goal transition: expected {current}, "
+        f"found {latest_status}, target {target}")
 
 
 def approve_plan(goal_id: str, approval_id: str,
@@ -51,7 +55,12 @@ def approve_plan(goal_id: str, approval_id: str,
         raise KeyError("approval not found")
     if approval["kind"] != "plan":
         raise ValueError("approval is not a plan approval")
-    store.resolve_approval(approval_id, True, response)
+    resolved, changed = store.resolve_approval_once(
+        approval_id, True, response)
+    if not changed:
+        if resolved and resolved["status"] == "approved":
+            return store.get("goals", "id", goal_id)
+        raise ValueError("plan approval was already rejected")
     plan = store.plan_detail(goal_id)
     if not plan:
         raise ValueError("goal has no plan")
@@ -78,7 +87,12 @@ def reject_plan(goal_id: str, approval_id: str,
     approval = store.get("approvals", "id", approval_id)
     if not approval or approval["goal_id"] != goal_id:
         raise KeyError("approval not found")
-    store.resolve_approval(approval_id, False, response)
+    resolved, changed = store.resolve_approval_once(
+        approval_id, False, response)
+    if not changed:
+        if resolved and resolved["status"] == "rejected":
+            return store.get("goals", "id", goal_id)
+        raise ValueError("plan approval was already approved")
     return transition(goal_id, "cancelled")
 
 

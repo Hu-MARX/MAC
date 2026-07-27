@@ -1,8 +1,14 @@
 """MAC global configuration."""
+import os
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT / "data"
+RUNTIME_DIR = DATA_DIR / "runtime"
+PID_PATH = RUNTIME_DIR / "mac.pid"
+SERVER_LOG_PATH = RUNTIME_DIR / "server.log"
+SERVER_ERROR_LOG_PATH = RUNTIME_DIR / "server-error.log"
+RESTART_LOG_PATH = RUNTIME_DIR / "restart.log"
 LEGACY_DB_PATH = DATA_DIR / "mac.db"
 # Phase-1 schema starts clean; the legacy database remains untouched until the
 # user explicitly approves deletion after backup verification.
@@ -10,6 +16,16 @@ DB_PATH = DATA_DIR / "mac-v1.db"
 WORKSPACES = DATA_DIR / "workspaces"
 PRESETS_PATH = ROOT / "presets" / "agents.json"
 UI_DIR = Path(__file__).resolve().parent / "ui"
+# Increment only when the browser/backend contract becomes incompatible.
+API_PROTOCOL_VERSION = 2
+# After at least one browser has connected, stop the local service when all
+# browser tabs remain closed for this long and no task is actively running.
+# Set MAC_AUTO_SHUTDOWN_SECONDS=0 to keep the service alive.
+try:
+    AUTO_SHUTDOWN_SECONDS = max(
+        0, int(os.environ.get("MAC_AUTO_SHUTDOWN_SECONDS", "15")))
+except ValueError:
+    AUTO_SHUTDOWN_SECONDS = 15
 
 # Stall detection: a run with no output for this many seconds is marked stalled
 # and the master is notified (it may then stop/redispatch). 0 = 关闭：
@@ -41,3 +57,4 @@ GOAL_STATUS_WAITING_USER = "waiting_user"
 def ensure_dirs() -> None:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     WORKSPACES.mkdir(parents=True, exist_ok=True)
+    RUNTIME_DIR.mkdir(parents=True, exist_ok=True)

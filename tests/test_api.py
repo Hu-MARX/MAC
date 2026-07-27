@@ -158,6 +158,8 @@ def test_restart_marks_interrupted_runs_and_releases_locks():
 
 
 def test_v2_goal_plan_approval_and_verification(app, tmp_path):
+    from mac.engine import store
+
     repo = tmp_path / "project"
     repo.mkdir()
     import subprocess
@@ -216,6 +218,27 @@ def test_v2_goal_plan_approval_and_verification(app, tmp_path):
             assert verified.json()["goal"]["status"] == "awaiting_acceptance"
             accepted = await client.post(f"/api/v2/goals/{goal_id}/accept")
             assert accepted.json()["goal"]["status"] == "accepted"
+            repeated = await client.post(f"/api/v2/goals/{goal_id}/accept")
+            assert repeated.status_code == 200, repeated.text
+            assert repeated.json()["goal"]["status"] == "accepted"
+            transitions = [
+                item for item in store.decisions_of_goal(goal_id)
+                if item["kind"] == "state"
+                and '"to": "accepted"' in item["content"]
+            ]
+            assert len(transitions) == 1
+    asyncio.run(main())
+
+
+def test_v2_accept_missing_goal_is_not_found(app):
+    async def main():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+                transport=transport, base_url="http://test") as client:
+            response = await client.post("/api/v2/goals/missing/accept")
+            assert response.status_code == 404
+            assert response.json()["detail"] == "goal not found"
+
     asyncio.run(main())
 
 
@@ -465,6 +488,21 @@ def test_v2_manual_verification_resolution_converges_goal_state(
             assert evidence[-1]["status"] == "passed"
             assert evidence[-1]["output"] == "PIE passed"
 
+            repeated = await client.post(
+                f"/api/v2/goals/{goal_id}/verifications/"
+                f"{verification['id']}",
+                json={"passed": True, "response": "duplicate"})
+            assert repeated.status_code == 200
+            conflicting = await client.post(
+                f"/api/v2/goals/{goal_id}/verifications/"
+                f"{verification['id']}",
+                json={"passed": False, "response": "late reversal"})
+            assert conflicting.status_code == 409
+            final = store.get(
+                "verifications", "id", verification["id"])
+            assert final["status"] == "passed"
+            assert final["output"] == "PIE passed"
+
     asyncio.run(main())
 
 
@@ -513,10 +551,112 @@ def test_system_status_exposes_live_diagnostics_without_credentials(
                 "api_key" not in agent and "env" not in agent
                 for agent in status["agents"])
             assert isinstance(status["resource_locks"], list)
-            assert isinstance(status["recent_mcp_audit"], list)
-            assert status["recent_mcp_audit"][0]["arguments"] == {
+            assert status["audit_summary"]["total"] == 1
+            assert "recent_mcp_audit" not in status
+            audit = await client.get("/api/system/audit?limit=25")
+            assert audit.status_code == 200
+            assert audit.json()["items"][0]["arguments"] == {
                 "name": "Actor",
                 "api_key": "***",
             }
+
+    asyncio.run(main())
+
+
+def test_system_audit_uses_stable_cursor_pagination(app):
+    from mac.engine import store
+    from mac.engine.mcp_policy import McpPolicy, UNREAL_SERVER
+
+    grant, _ = McpPolicy().issue_grant(
+        "goal_audit_page", "run_audit_page", UNREAL_SERVER, "read")
+    for number in range(5):
+        store.add_mcp_audit(
+            grant, f"tool_{number}", "read",
+            {"token": f"secret-{number}", "number": number}, "succeeded")
+
+    async def main():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+                transport=transport, base_url="http://test") as client:
+            first = (await client.get(
+                "/api/system/audit?limit=2")).json()
+            assert [item["tool_name"] for item in first["items"]] == [
+                "tool_4", "tool_3"]
+            assert first["has_more"] is True
+            assert first["next_cursor"] == first["items"][-1]["id"]
+            assert first["items"][0]["arguments"]["token"] == "***"
+
+            second = (await client.get(
+                f"/api/system/audit?limit=2&cursor="
+                f"{first['next_cursor']}")).json()
+            assert [item["tool_name"] for item in second["items"]] == [
+                "tool_2", "tool_1"]
+            assert not {
+                item["id"] for item in first["items"]
+            } & {
+                item["id"] for item in second["items"]
+            }
+
+    asyncio.run(main())
+
+
+def test_runtime_meta_exposes_frontend_protocol_version(app):
+    from mac import config
+
+    async def main():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+                transport=transport, base_url="http://test") as client:
+            response = await client.get("/api/meta")
+
+            assert response.status_code == 200
+            assert response.json()["protocol_version"] == (
+                config.API_PROTOCOL_VERSION)
+            assert response.json()["schema_version"] > 0
+            assert response.json()["commit"]
+
+    asyncio.run(main())
+
+
+def test_runtime_control_is_safe_and_restartable(app):
+    from mac import config
+    from mac.engine import store
+
+    log_path = config.RUNTIME_DIR / "server.log"
+    log_path.write_text("boot ok\n", encoding="utf-8")
+    restarted = []
+    stopped = []
+    app.state.request_restart = lambda: restarted.append(True)
+    app.state.request_shutdown = lambda: stopped.append(True)
+
+    async def main():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+                transport=transport, base_url="http://test") as client:
+            runtime = await client.get("/api/system/runtime?tail=20")
+            assert runtime.status_code == 200
+            assert runtime.json()["log"] == "boot ok"
+
+            store.insert("goals", {
+                "id": "goal_active_control", "title": "active",
+                "brief": "", "status": "executing",
+                "workspace": str(config.WORKSPACES / "active"),
+                "tick_count": 0, "summary": "",
+                "created_at": time.time(),
+            })
+            blocked = await client.post(
+                "/api/system/restart", json={"force": False})
+            assert blocked.status_code == 409
+            assert restarted == []
+
+            accepted = await client.post(
+                "/api/system/restart", json={"force": True})
+            assert accepted.status_code == 202
+            assert restarted == [True]
+
+            shutdown = await client.post(
+                "/api/system/shutdown", json={"force": True})
+            assert shutdown.status_code == 202
+            assert stopped == [True]
 
     asyncio.run(main())
